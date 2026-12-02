@@ -1,11 +1,6 @@
 name: Send Scheduled Emails
 
 on:
-  schedule:
-    # Runs Monday-Friday at 14:15 UTC (9:15 AM EST / 10:15 AM EDT)
-    # Offset from :00 to avoid GitHub Actions top-of-hour queue delays.
-    # Change to "15 14 * * *" to run every day including weekends.
-    - cron: "15 14 * * 1-5"
   workflow_dispatch:
 
 permissions:
