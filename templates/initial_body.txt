@@ -2,7 +2,7 @@ Hi {{ FirstName }},
 
 I saw you're hiring sales reps.
 
-My last business was funded by Reid Hoffman and we got crazy good at letting our sales reps negotiate/close contracts without lawyers.
+My last business was funded by Reid Hoffman and Jeff Bezos. We got crazy good at helping our sales reps negotiate contracts safely and quickly without lawyers. 
 
 Now I'm the founder of Dinu and we help other startups do the same thing. Would you be open to an experiment with your new reps to see if we can speed up your sales cycle?
 
