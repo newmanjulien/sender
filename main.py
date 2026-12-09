@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import random
 import re
 import smtplib
@@ -26,6 +27,23 @@ SEND_PRIORITY = {"followup2": 0, "followup": 1, "initial": 2}
 
 def load_template(filename):
     return (config.TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+
+
+def load_subject_templates():
+    templates = {}
+    for variant, filename in config.SUBJECT_TEMPLATES.items():
+        text = load_template(filename).strip()
+        if not text:
+            raise ValueError(f"Subject template {filename} is empty")
+        templates[variant] = text
+    return templates
+
+
+def pick_subject_variant(email):
+    """Deterministically assign a 50/50 subject variant from the email address."""
+    variants = list(config.SUBJECT_TEMPLATES.keys())
+    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).digest()
+    return variants[digest[0] % len(variants)]
 
 
 def personalize(text, contact):
@@ -83,7 +101,7 @@ def validate_config():
 
 def main():
     validate_config()
-    subject_template = load_template("subject.txt")
+    subject_templates = load_subject_templates()
     initial_body_template = load_template("initial_body.txt")
     followup_body_template = load_template("followup_body.txt")
     followup2_body_template = load_template("followup2_body.txt")
@@ -105,6 +123,7 @@ def main():
     pending.sort(key=lambda item: SEND_PRIORITY[item[1]])
 
     initial_sent_count = 0
+    initial_sent_by_variant = {v: 0 for v in config.SUBJECT_TEMPLATES}
     followup_sent_count = 0
     followup2_sent_count = 0
     errors = 0
@@ -127,7 +146,8 @@ def main():
                     }[email_type]
 
                     try:
-                        subject = personalize(subject_template, contact)
+                        variant = pick_subject_variant(to_email)
+                        subject = personalize(subject_templates[variant], contact)
                         body = personalize(body_template, contact)
                     except ValueError as exc:
                         errors += 1
@@ -148,7 +168,8 @@ def main():
                             contact["InitialMessageID"] = message_id
                             save_contacts(contacts)
                             initial_sent_count += 1
-                            print(f"Sent initial email to {to_email}")
+                            initial_sent_by_variant[variant] += 1
+                            print(f"Sent initial email [{variant}] to {to_email}")
                         elif email_type == "followup":
                             reference_ids = [
                                 mid for mid in (contact["InitialMessageID"],) if mid
@@ -164,7 +185,7 @@ def main():
                             contact["FollowUpMessageID"] = message_id
                             save_contacts(contacts)
                             followup_sent_count += 1
-                            print(f"Sent follow-up 1 email to {to_email}")
+                            print(f"Sent follow-up 1 email [{variant}] to {to_email}")
                         else:
                             reference_ids = [
                                 mid
@@ -184,7 +205,7 @@ def main():
                             contact["FollowUp2Sent"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                             save_contacts(contacts)
                             followup2_sent_count += 1
-                            print(f"Sent follow-up 2 email to {to_email}")
+                            print(f"Sent follow-up 2 email [{variant}] to {to_email}")
                     except (smtplib.SMTPException, OSError) as exc:
                         errors += 1
                         print(f"Failed to send {email_type} email to {to_email}: {exc}")
@@ -205,7 +226,7 @@ def main():
     )
 
     print("\n--- Run Summary ---")
-    print(f"Initial emails sent:         {initial_sent_count}")
+    print(f"Initial emails sent:         {initial_sent_count} (A: {initial_sent_by_variant['A']}, B: {initial_sent_by_variant['B']})")
     print(f"Follow-up 1 emails sent:     {followup_sent_count}")
     print(f"Follow-up 2 emails sent:     {followup2_sent_count}")
     print(f"Waiting for follow-up 1:     {waiting_for_followup}")
