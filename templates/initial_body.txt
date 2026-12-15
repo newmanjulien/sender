@@ -1,10 +1,13 @@
-Hi {{ FirstName }},
+Hey {{ FirstName }},
 
-I saw you're hiring sales reps.
+Ramp and Rippling's sales team use a simple trick to reduce redlines by +50%.
 
-My last business was funded by Reid Hoffman and Jeff Bezos. We got crazy good at helping our sales reps negotiate contracts safely and quickly without lawyers. 
+They explain key contract clauses upfront to head off objections from buyers' lawyers.
 
-Now I'm the founder of Dinu and we help other startups do the same thing. Would you be open to an experiment with your new reps to see if we can speed up your sales cycle?
+I used Dinu's proprietary data from millions of redlines to review {{ Company }}'s {{ ContractType }}. We found {{ FindingsCount }} places where a short explanation would avoid legal pushback:
+> {{ Link }}
+
+With a few pointers from your team, we could do a complete review and cut weeks off your sales cycle.
 
 --
 

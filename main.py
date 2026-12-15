@@ -13,6 +13,11 @@ from email_sender import connect_smtp, send_followup_email, send_initial_email
 FIELDNAMES = [
     "FirstName",
     "Email",
+    "Company",
+    "ContractType",
+    "FindingsCount",
+    "DealsCount",
+    "Link",
     "InitialSent",
     "FollowUpSent",
     "FollowUp2Sent",
@@ -20,9 +25,36 @@ FIELDNAMES = [
     "FollowUpMessageID",
 ]
 
+REQUIRED_FIELDS = (
+    "FirstName",
+    "Email",
+    "Company",
+    "ContractType",
+    "FindingsCount",
+    "DealsCount",
+    "Link",
+)
 
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 SEND_PRIORITY = {"followup2": 0, "followup": 1, "initial": 2}
+
+
+def get_current_quarter(now=None):
+    if now is None:
+        now = datetime.now().astimezone()
+    return f"Q{(now.month - 1) // 3 + 1}"
+
+
+def get_missing_fields(contact):
+    missing = []
+    for field in REQUIRED_FIELDS:
+        value = contact.get(field, "").strip()
+        if not value:
+            missing.append(field)
+        elif field == "Email" and not EMAIL_RE.match(value):
+            missing.append("Email (invalid)")
+    return missing
 
 
 def load_template(filename):
@@ -108,17 +140,35 @@ def main():
 
     contacts = load_contacts()
     now = datetime.now(timezone.utc)
+    current_quarter = get_current_quarter()
 
     pending = []
-    for contact in contacts:
+    skipped_missing_data = 0
+    for row_num, contact in enumerate(contacts, start=2):
+        email_type = None
         if not contact["InitialSent"]:
-            pending.append((contact, "initial"))
+            email_type = "initial"
         elif not contact["FollowUpSent"]:
             if is_followup_due(contact["InitialSent"], now, config.FOLLOWUP_DELAY_HOURS):
-                pending.append((contact, "followup"))
+                email_type = "followup"
         elif not contact["FollowUp2Sent"]:
             if is_followup_due(contact["FollowUpSent"], now, config.FOLLOWUP2_DELAY_HOURS):
-                pending.append((contact, "followup2"))
+                email_type = "followup2"
+
+        if email_type is None:
+            continue
+
+        missing_fields = get_missing_fields(contact)
+        if missing_fields:
+            skipped_missing_data += 1
+            label = contact["Email"].strip() or f"row {row_num}"
+            print(
+                f"Skipping {email_type} email for {label} "
+                f"(missing required CSV data: {', '.join(missing_fields)})"
+            )
+            continue
+
+        pending.append((contact, email_type))
 
     pending.sort(key=lambda item: SEND_PRIORITY[item[1]])
 
@@ -138,17 +188,18 @@ def main():
                     if sent_this_run >= config.MAX_EMAILS_PER_RUN:
                         break
 
-                    to_email = contact["Email"]
+                    to_email = contact["Email"].strip()
                     body_template = {
                         "initial": initial_body_template,
                         "followup": followup_body_template,
                         "followup2": followup2_body_template,
                     }[email_type]
+                    template_context = {**contact, "Quarter": current_quarter}
 
                     try:
                         variant = pick_subject_variant(to_email)
-                        subject = personalize(subject_templates[variant], contact)
-                        body = personalize(body_template, contact)
+                        subject = personalize(subject_templates[variant], template_context)
+                        body = personalize(body_template, template_context)
                     except ValueError as exc:
                         errors += 1
                         print(f"Skipping {email_type} email to {to_email}: {exc}")
@@ -229,6 +280,7 @@ def main():
     print(f"Initial emails sent:         {initial_sent_count} (A: {initial_sent_by_variant['A']}, B: {initial_sent_by_variant['B']})")
     print(f"Follow-up 1 emails sent:     {followup_sent_count}")
     print(f"Follow-up 2 emails sent:     {followup2_sent_count}")
+    print(f"Skipped (missing data):      {skipped_missing_data}")
     print(f"Waiting for follow-up 1:     {waiting_for_followup}")
     print(f"Waiting for follow-up 2:     {waiting_for_followup2}")
     print(f"Email sequence complete:     {sequence_complete}")

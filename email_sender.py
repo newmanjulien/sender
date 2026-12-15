@@ -8,6 +8,11 @@ from email.utils import formataddr, formatdate, make_msgid
 import config
 
 ITALIC_RE = re.compile(r"\*([^*\r\n]+)\*")
+QUOTE_LINE_RE = re.compile(r"^>\s?(.*)$")
+URL_RE = re.compile(
+    r"^(?:https?://)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/\S*)?$", re.IGNORECASE
+)
+QUOTE_STYLE = "margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex"
 
 
 def connect_smtp():
@@ -31,14 +36,71 @@ def format_reply_subject(subject):
     return f"Re: {cleaned}"
 
 
+def _render_plain_body(body):
+    lines = []
+    for line in body.replace("\r\n", "\n").split("\n"):
+        quote_match = QUOTE_LINE_RE.match(line)
+        if quote_match:
+            line = quote_match.group(1)
+        lines.append(ITALIC_RE.sub(r"\1", line))
+    return "\n".join(lines)
+
+
+def _format_html_inline(text, linkify_standalone_url=False):
+    stripped = text.strip()
+    if linkify_standalone_url and URL_RE.match(stripped):
+        href = (
+            stripped
+            if stripped.lower().startswith(("http://", "https://"))
+            else f"https://{stripped}"
+        )
+        return f'<a href="{html.escape(href, quote=True)}">{html.escape(stripped)}</a>'
+    escaped = html.escape(text)
+    return ITALIC_RE.sub(r"<em>\1</em>", escaped)
+
+
+def _render_html_body(body):
+    lines = body.replace("\r\n", "\n").strip().split("\n")
+    parts = []
+    quote_buffer = []
+    prev_type = None
+
+    def flush_quote():
+        nonlocal prev_type
+        if not quote_buffer:
+            return
+        inner = "<br>".join(
+            _format_html_inline(qline, linkify_standalone_url=True)
+            for qline in quote_buffer
+        )
+        parts.append(f'<blockquote style="{QUOTE_STYLE}">{inner}</blockquote>')
+        quote_buffer.clear()
+        prev_type = "quote"
+
+    for line in lines:
+        quote_match = QUOTE_LINE_RE.match(line)
+        if quote_match:
+            quote_buffer.append(quote_match.group(1))
+        else:
+            flush_quote()
+            if prev_type == "text":
+                parts.append("<br>")
+            parts.append(_format_html_inline(line))
+            prev_type = "text"
+
+    flush_quote()
+    return f"<html><body>{''.join(parts)}</body></html>"
+
+
 def _set_email_body(msg, body):
-    plain_body = ITALIC_RE.sub(r"\1", body)
+    plain_body = _render_plain_body(body)
     msg.set_content(plain_body)
 
-    if ITALIC_RE.search(body):
-        escaped = html.escape(body.replace("\r\n", "\n").strip())
-        html_body = ITALIC_RE.sub(r"<em>\1</em>", escaped).replace("\n", "<br>")
-        msg.add_alternative(f"<html><body>{html_body}</body></html>", subtype="html")
+    has_quote = any(
+        QUOTE_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
+    )
+    if ITALIC_RE.search(body) or has_quote:
+        msg.add_alternative(_render_html_body(body), subtype="html")
 
 
 def build_initial_email(to_email, subject, body):

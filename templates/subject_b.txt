@@ -1,1 +1,1 @@
-Rip out the lawyers
+{{ Company }}'s {{ ContractType }}

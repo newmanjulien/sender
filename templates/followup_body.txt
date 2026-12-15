@@ -1,5 +1,5 @@
-*We're not hitting quota if these 3 deals don't close. Buyers are ready, budgets are approved, but their lawyers keep nitpicking every little thing and taking forever to respond.*
+Usually, a pipeline like {{ Company }}'s has {{ DealsCount }} deals that won't close by the end of {{ Quarter }}.
 
-...does this sound like you last quarter?
+But that would close this quarter with this annotated contract.
 
-Could I send tricks Rippling and Ramp use for this?
+Can I send you a Loom that shows how to use it?
