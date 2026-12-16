@@ -1,5 +1,6 @@
-Usually, a pipeline like {{ Company }}'s has {{ DealsCount }} deals that won't close by the end of {{ Quarter }}.
-
-But that would close this quarter with this annotated contract.
+We used Dinu’s proprietary data from millions of redlines to identify where and how to add a short explanation to prevent legal pushback. 
 
 Can I send you a Loom that shows how to use it?
+
+Here’s an example:
+[[IMAGE]]

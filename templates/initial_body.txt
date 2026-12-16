@@ -1,17 +1,15 @@
 Hey {{ FirstName }},
 
-Ramp and Rippling's sales team use a simple trick to reduce redlines by +50%.
-
-They explain key contract clauses upfront to head off objections from buyers' lawyers.
-
-I used Dinu's proprietary data from millions of redlines to review {{ Company }}'s {{ ContractType }}. We found {{ FindingsCount }} places where a short explanation would avoid legal pushback:
+I updated {{ Company }}'s {{ ContractType }}. Check it out:
 > {{ Link }}
 
-With a few pointers from your team, we could do a complete review and cut weeks off your sales cycle.
+Ramp and Rippling’s sales teams shortened their sales cycles by weeks with this type of contract.
+
+Would you like me to do the same for your other contracts?
 
 --
 
 julien
-co-founder
+founder/CTO
 
 PS: If this isn't relevant, just let me know

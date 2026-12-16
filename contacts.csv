@@ -1,1 +1,1 @@
-FirstName,Email,Company,ContractType,FindingsCount,DealsCount,Link,InitialSent,FollowUpSent,FollowUp2Sent,InitialMessageID,FollowUpMessageID
+FirstName,Email,Company,ContractType,Link,Image,ImageAlt,InitialSent,FollowUpSent,FollowUp2Sent,InitialMessageID,FollowUpMessageID

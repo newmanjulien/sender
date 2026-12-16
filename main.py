@@ -6,18 +6,20 @@ import smtplib
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import config
 from email_sender import connect_smtp, send_followup_email, send_initial_email
+from image_utils import optimize_image
 
 FIELDNAMES = [
     "FirstName",
     "Email",
     "Company",
     "ContractType",
-    "FindingsCount",
-    "DealsCount",
     "Link",
+    "Image",
+    "ImageAlt",
     "InitialSent",
     "FollowUpSent",
     "FollowUp2Sent",
@@ -30,8 +32,6 @@ REQUIRED_FIELDS = (
     "Email",
     "Company",
     "ContractType",
-    "FindingsCount",
-    "DealsCount",
     "Link",
 )
 
@@ -40,13 +40,7 @@ PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 SEND_PRIORITY = {"followup2": 0, "followup": 1, "initial": 2}
 
 
-def get_current_quarter(now=None):
-    if now is None:
-        now = datetime.now().astimezone()
-    return f"Q{(now.month - 1) // 3 + 1}"
-
-
-def get_missing_fields(contact):
+def get_missing_fields(contact, email_type):
     missing = []
     for field in REQUIRED_FIELDS:
         value = contact.get(field, "").strip()
@@ -54,7 +48,29 @@ def get_missing_fields(contact):
             missing.append(field)
         elif field == "Email" and not EMAIL_RE.match(value):
             missing.append("Email (invalid)")
+
+    if email_type == "followup":
+        image_name = contact.get("Image", "").strip()
+        if not image_name:
+            missing.append("Image")
+        elif Path(image_name).name != image_name:
+            missing.append("Image (use a filename only, not a path)")
+        elif not (config.IMAGES_DIR / image_name).is_file():
+            missing.append(f"Image (file not found: images/{image_name})")
     return missing
+
+
+def build_image(contact):
+    """Load, compress, and describe the contact's inline image (follow-up 1)."""
+    path = config.IMAGES_DIR / contact["Image"].strip()
+    data, width, _height = optimize_image(path)
+    alt_template = contact.get("ImageAlt", "").strip() or config.DEFAULT_IMAGE_ALT
+    return {
+        "bytes": data,
+        "display_width": min(config.IMAGE_DISPLAY_WIDTH_PX, max(1, width // 2)),
+        "alt": personalize(alt_template, contact),
+        "link": contact["Link"].strip(),
+    }
 
 
 def load_template(filename):
@@ -140,7 +156,6 @@ def main():
 
     contacts = load_contacts()
     now = datetime.now(timezone.utc)
-    current_quarter = get_current_quarter()
 
     pending = []
     skipped_missing_data = 0
@@ -158,7 +173,7 @@ def main():
         if email_type is None:
             continue
 
-        missing_fields = get_missing_fields(contact)
+        missing_fields = get_missing_fields(contact, email_type)
         if missing_fields:
             skipped_missing_data += 1
             label = contact["Email"].strip() or f"row {row_num}"
@@ -194,13 +209,12 @@ def main():
                         "followup": followup_body_template,
                         "followup2": followup2_body_template,
                     }[email_type]
-                    template_context = {**contact, "Quarter": current_quarter}
-
                     try:
                         variant = pick_subject_variant(to_email)
-                        subject = personalize(subject_templates[variant], template_context)
-                        body = personalize(body_template, template_context)
-                    except ValueError as exc:
+                        subject = personalize(subject_templates[variant], contact)
+                        body = personalize(body_template, contact)
+                        image = build_image(contact) if email_type == "followup" else None
+                    except (ValueError, OSError) as exc:
                         errors += 1
                         print(f"Skipping {email_type} email to {to_email}: {exc}")
                         continue
@@ -231,6 +245,7 @@ def main():
                                 subject,
                                 body,
                                 reference_ids,
+                                image,
                             )
                             contact["FollowUpSent"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                             contact["FollowUpMessageID"] = message_id

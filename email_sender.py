@@ -13,6 +13,8 @@ URL_RE = re.compile(
     r"^(?:https?://)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/\S*)?$", re.IGNORECASE
 )
 QUOTE_STYLE = "margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex"
+IMAGE_PLACEHOLDER = "[[IMAGE]]"
+IMAGE_STYLE = "display:block;max-width:100%;height:auto;border:1px solid #eee"
 
 
 def connect_smtp():
@@ -36,9 +38,20 @@ def format_reply_subject(subject):
     return f"Re: {cleaned}"
 
 
-def _render_plain_body(body):
+def _normalize_href(url):
+    url = url.strip()
+    if url.lower().startswith(("http://", "https://")):
+        return url
+    return f"https://{url}"
+
+
+def _render_plain_body(body, image=None):
     lines = []
     for line in body.replace("\r\n", "\n").split("\n"):
+        if line.strip() == IMAGE_PLACEHOLDER:
+            if image:
+                lines.append(f"[{image['alt']}]")
+            continue
         quote_match = QUOTE_LINE_RE.match(line)
         if quote_match:
             line = quote_match.group(1)
@@ -49,17 +62,24 @@ def _render_plain_body(body):
 def _format_html_inline(text, linkify_standalone_url=False):
     stripped = text.strip()
     if linkify_standalone_url and URL_RE.match(stripped):
-        href = (
-            stripped
-            if stripped.lower().startswith(("http://", "https://"))
-            else f"https://{stripped}"
-        )
+        href = _normalize_href(stripped)
         return f'<a href="{html.escape(href, quote=True)}">{html.escape(stripped)}</a>'
     escaped = html.escape(text)
     return ITALIC_RE.sub(r"<em>\1</em>", escaped)
 
 
-def _render_html_body(body):
+def _render_image_html(image, cid):
+    img = (
+        f'<img src="cid:{cid}" alt="{html.escape(image["alt"], quote=True)}" '
+        f'width="{image["display_width"]}" style="{IMAGE_STYLE}">'
+    )
+    if image.get("link"):
+        href = html.escape(_normalize_href(image["link"]), quote=True)
+        return f'<a href="{href}">{img}</a>'
+    return img
+
+
+def _render_html_body(body, image=None, image_cid=None):
     lines = body.replace("\r\n", "\n").strip().split("\n")
     parts = []
     quote_buffer = []
@@ -79,7 +99,15 @@ def _render_html_body(body):
 
     for line in lines:
         quote_match = QUOTE_LINE_RE.match(line)
-        if quote_match:
+        if line.strip() == IMAGE_PLACEHOLDER:
+            flush_quote()
+            if not image:
+                continue
+            if prev_type == "text":
+                parts.append("<br>")
+            parts.append(_render_image_html(image, image_cid))
+            prev_type = "image"
+        elif quote_match:
             quote_buffer.append(quote_match.group(1))
         else:
             flush_quote()
@@ -92,15 +120,35 @@ def _render_html_body(body):
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
-def _set_email_body(msg, body):
-    plain_body = _render_plain_body(body)
+def _set_email_body(msg, body, image=None):
+    """Set the plain-text body, plus an HTML alternative when needed.
+
+    `image` (optional) is a dict with keys: bytes, display_width, alt, link.
+    It's embedded inline (CID) where the [[IMAGE]] placeholder line appears.
+    """
+    plain_body = _render_plain_body(body, image)
     msg.set_content(plain_body)
 
     has_quote = any(
         QUOTE_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
     )
-    if ITALIC_RE.search(body) or has_quote:
-        msg.add_alternative(_render_html_body(body), subtype="html")
+    if not (image or ITALIC_RE.search(body) or has_quote):
+        return
+
+    image_cid = make_msgid(domain=config.EMAIL_ADDRESS.split("@")[1]) if image else None
+    cid_value = image_cid[1:-1] if image_cid else None
+    msg.add_alternative(_render_html_body(body, image, cid_value), subtype="html")
+
+    if image:
+        html_part = msg.get_payload()[1]
+        html_part.add_related(
+            image["bytes"],
+            maintype="image",
+            subtype="png",
+            cid=image_cid,
+            disposition="inline",
+            filename="example.png",
+        )
 
 
 def build_initial_email(to_email, subject, body):
@@ -115,7 +163,7 @@ def build_initial_email(to_email, subject, body):
     return msg, message_id
 
 
-def build_followup_email(to_email, subject, body, reference_ids):
+def build_followup_email(to_email, subject, body, reference_ids, image=None):
     message_id = _generate_message_id()
     msg = EmailMessage()
     msg["From"] = formataddr((config.SENDER_NAME, config.EMAIL_ADDRESS))
@@ -126,7 +174,7 @@ def build_followup_email(to_email, subject, body, reference_ids):
     if reference_ids:
         msg["In-Reply-To"] = reference_ids[-1]
         msg["References"] = " ".join(reference_ids)
-    _set_email_body(msg, body)
+    _set_email_body(msg, body, image)
     return msg, message_id
 
 
@@ -136,7 +184,7 @@ def send_initial_email(server, to_email, subject, body):
     return message_id
 
 
-def send_followup_email(server, to_email, subject, body, reference_ids):
-    msg, message_id = build_followup_email(to_email, subject, body, reference_ids)
+def send_followup_email(server, to_email, subject, body, reference_ids, image=None):
+    msg, message_id = build_followup_email(to_email, subject, body, reference_ids, image)
     server.send_message(msg)
     return message_id

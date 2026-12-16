@@ -1,7 +1,4 @@
-My last business was funded by Reid Hoffman and Jeff Bezos. We got crazy good at helping our sales reps negotiate contracts safely and quickly without lawyers.
+This new contract would cut the number of changes your buyers ask for by more than 50%.
 
-Now I'm the founder of Dinu and we help other startups do the same thing.
-
-One part is to head off redlines. But it's a complete system powered by data from how the best startups have handled millions of redlines.
-
-Would you be open to an experiment to see how quickly we can speed up your sales cycle?
+Here's the link again:
+> {{ Link }}
