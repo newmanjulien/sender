@@ -3,6 +3,4 @@ This could cut the number of redlines your buyers ask for by +50%.
 Here's the link again:
 > {{ Link }}
 
-We can do this with all your contract for free. 
-
-And without any of your internal data.
+We can do this with all your contracts for free and without any of your internal data.
