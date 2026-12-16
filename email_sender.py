@@ -12,6 +12,8 @@ QUOTE_LINE_RE = re.compile(r"^>\s?(.*)$")
 URL_RE = re.compile(
     r"^(?:https?://)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/\S*)?$", re.IGNORECASE
 )
+BULLET_LINE_RE = re.compile(r"^[-•]\s+(.*)$")
+LIST_STYLE = "margin:0;padding-left:1.4em"
 QUOTE_STYLE = "margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex"
 IMAGE_PLACEHOLDER = "[[IMAGE]]"
 IMAGE_STYLE = "display:block;max-width:100%;height:auto;border:1px solid #eee"
@@ -83,7 +85,19 @@ def _render_html_body(body, image=None, image_cid=None):
     lines = body.replace("\r\n", "\n").strip().split("\n")
     parts = []
     quote_buffer = []
+    bullet_buffer = []
     prev_type = None
+
+    def flush_bullets():
+        nonlocal prev_type
+        if not bullet_buffer:
+            return
+        items = "".join(
+            f"<li>{_format_html_inline(b)}</li>" for b in bullet_buffer
+        )
+        parts.append(f'<ul style="{LIST_STYLE}">{items}</ul>')
+        bullet_buffer.clear()
+        prev_type = "list"
 
     def flush_quote():
         nonlocal prev_type
@@ -99,6 +113,12 @@ def _render_html_body(body, image=None, image_cid=None):
 
     for line in lines:
         quote_match = QUOTE_LINE_RE.match(line)
+        bullet_match = BULLET_LINE_RE.match(line)
+        if bullet_match:
+            flush_quote()
+            bullet_buffer.append(bullet_match.group(1))
+            continue
+        flush_bullets()
         if line.strip() == IMAGE_PLACEHOLDER:
             flush_quote()
             if not image:
@@ -111,12 +131,13 @@ def _render_html_body(body, image=None, image_cid=None):
             quote_buffer.append(quote_match.group(1))
         else:
             flush_quote()
-            if prev_type == "text":
+            if prev_type in ("text", "list"):
                 parts.append("<br>")
             parts.append(_format_html_inline(line))
             prev_type = "text"
 
     flush_quote()
+    flush_bullets()
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
@@ -132,7 +153,10 @@ def _set_email_body(msg, body, image=None):
     has_quote = any(
         QUOTE_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
     )
-    if not (image or ITALIC_RE.search(body) or has_quote):
+    has_bullets = any(
+        BULLET_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
+    )
+    if not (image or ITALIC_RE.search(body) or has_quote or has_bullets):
         return
 
     image_cid = make_msgid(domain=config.EMAIL_ADDRESS.split("@")[1]) if image else None

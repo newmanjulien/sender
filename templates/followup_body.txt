@@ -1,8 +1,11 @@
-Dinu has proprietary data from millions of redlines.
+Dinu has data from millions of contract redlines.
 
-This lets us add short explanations to prevent legal pushback. 
+This proprietary data lets us find the specific spots in your {{ ContractType }} where explaining {{ Company }}'s real world constraints upfront would
+• prevent pushback from your buyer's legal team
+• cut out weeks of back-and-forth
+• shave significant time off your sales cycle
 
-Would you like me to do the same for your other contracts?
+Would you like me to do the same for your DPA or any other contract?
 
-Here’s an example:
+Here’s an example of what we added to your {{ ContractType }}:
 [[IMAGE]]
