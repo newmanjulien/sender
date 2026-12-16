@@ -22,7 +22,7 @@ IMAGE_DISPLAY_WIDTH_PX = 600   # rendered width in the email
 IMAGE_MAX_BYTES = 150_000
 IMAGE_ALT = "Example annotation from {{ Company }}'s {{ ContractType }}"
 
-MAX_EMAILS_PER_RUN = 1
+MAX_EMAILS_PER_RUN = 2
 MIN_DELAY_SECONDS = 30
 MAX_DELAY_SECONDS = 120
 FOLLOWUP_DELAY_HOURS = 168
