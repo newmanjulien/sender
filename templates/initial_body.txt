@@ -7,7 +7,7 @@ I updated {{ Company }}'s {{ ContractType }} to match.
 Check it out:
 > {{ Link }}
 
-Can I send you a Loom to show why it works?
+Want a Loom that shows why it works?
 
 --
 
