@@ -1,6 +1,6 @@
 Hey {{ FirstName }},
 
-Ramp and Rippling shortened their sales cycles by 2 weeks with a small change to their contracts.
+Ramp and Rippling cut 2 weeks off their sales cycles with a small change to their contracts.
 
 I updated {{ Company }}'s {{ ContractType }} to match. 
 
