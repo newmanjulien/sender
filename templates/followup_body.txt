@@ -1,6 +1,8 @@
-We used Dinu’s proprietary data from millions of redlines to identify where and how to add a short explanation to prevent legal pushback. 
+Dinu has proprietary data from millions of redlines.
 
-Can I send you a Loom that shows how to use it?
+This lets us find how to add short explanations that prevents legal pushback. 
+
+Would you like me to do the same for your other contracts?
 
 Here’s an example:
 [[IMAGE]]

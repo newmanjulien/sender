@@ -1,1 +1,2 @@
-FirstName,Email,Company,ContractType,Link,Image,ImageAlt,InitialSent,FollowUpSent,FollowUp2Sent,InitialMessageID,FollowUpMessageID
+FirstName,Email,Company,ContractType,Link,Image,InitialSent,FollowUpSent,FollowUp2Sent,InitialMessageID,FollowUpMessageID
+Ray,julien.newman@gmail.com,CLay,Terms of Service,app.dinu.co/lWJDxAaPmXN4A,/Users/juliennewman/Documents/sender/images/test.png

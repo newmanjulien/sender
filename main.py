@@ -19,7 +19,6 @@ FIELDNAMES = [
     "ContractType",
     "Link",
     "Image",
-    "ImageAlt",
     "InitialSent",
     "FollowUpSent",
     "FollowUp2Sent",
@@ -64,11 +63,10 @@ def build_image(contact):
     """Load, compress, and describe the contact's inline image (follow-up 1)."""
     path = config.IMAGES_DIR / contact["Image"].strip()
     data, width, _height = optimize_image(path)
-    alt_template = contact.get("ImageAlt", "").strip() or config.DEFAULT_IMAGE_ALT
     return {
         "bytes": data,
         "display_width": min(config.IMAGE_DISPLAY_WIDTH_PX, max(1, width // 2)),
-        "alt": personalize(alt_template, contact),
+        "alt": personalize(config.IMAGE_ALT, contact),
         "link": contact["Link"].strip(),
     }
 

@@ -20,9 +20,9 @@ IMAGE_MAX_WIDTH_PX = 1200      # 2x for retina displays
 IMAGE_MIN_WIDTH_PX = 800       # don't shrink below this when compressing
 IMAGE_DISPLAY_WIDTH_PX = 600   # rendered width in the email
 IMAGE_MAX_BYTES = 150_000
-DEFAULT_IMAGE_ALT = "Example annotation from {{ Company }}'s {{ ContractType }}"
+IMAGE_ALT = "Example annotation from {{ Company }}'s {{ ContractType }}"
 
-MAX_EMAILS_PER_RUN = 5
+MAX_EMAILS_PER_RUN = 1
 MIN_DELAY_SECONDS = 30
 MAX_DELAY_SECONDS = 120
 FOLLOWUP_DELAY_HOURS = 168

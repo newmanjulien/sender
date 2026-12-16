@@ -1,11 +1,11 @@
 Hey {{ FirstName }},
 
-I updated {{ Company }}'s {{ ContractType }}. Check it out:
+Ramp and Rippling shortened their sales cycles by weeks with a slight change to their contracts.
+
+I updated {{ Company }}'s {{ ContractType }} to match theirs. Check it out:
 > {{ Link }}
 
-Ramp and Rippling’s sales teams shortened their sales cycles by weeks with this type of contract.
-
-Would you like me to do the same for your other contracts?
+Can I send you a Loom that shows how to use it?
 
 --
 
