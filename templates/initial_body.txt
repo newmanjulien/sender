@@ -1,11 +1,13 @@
 Hey {{ FirstName }},
 
-Ramp and Rippling shortened their sales cycles by weeks with a slight change to their contracts.
+Ramp and Rippling shortened their sales cycles by 2 weeks with a small change to their contracts.
 
-I updated {{ Company }}'s {{ ContractType }} to match theirs. Check it out:
+I updated {{ Company }}'s {{ ContractType }} to match. 
+
+Check it out:
 > {{ Link }}
 
-Can I send you a Loom that shows how to use it?
+Can I send you a Loom to show why it works?
 
 --
 
