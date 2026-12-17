@@ -5,16 +5,15 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-EMAIL_ADDRESS = os.getenv("EMAIL_ADDRESS")
-EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD")
-SMTP_SERVER = os.getenv("SMTP_SERVER")
+EMAIL_ADDRESS = os.environ["EMAIL_ADDRESS"]
+EMAIL_PASSWORD = os.environ["EMAIL_PASSWORD"]
+SMTP_SERVER = os.environ["SMTP_SERVER"]
 SMTP_PORT = 465
 SENDER_NAME = "Julien Newman"
 
 CONTACTS_FILE = BASE_DIR / "contacts.csv"
 TEMPLATES_DIR = BASE_DIR / "templates"
 IMAGES_DIR = BASE_DIR / "images"
-OPTIMIZED_IMAGES_DIR = IMAGES_DIR / ".optimized"
 
 IMAGE_MAX_WIDTH_PX = 1200      # 2x for retina displays
 IMAGE_MIN_WIDTH_PX = 800       # don't shrink below this when compressing

@@ -1,9 +1,13 @@
 import html
+import io
 import re
 import smtplib
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from itertools import groupby
+
+from PIL import Image
 
 import config
 
@@ -26,26 +30,54 @@ def connect_smtp():
     return server
 
 
-def _domain():
-    return config.EMAIL_ADDRESS.split("@")[1]
+def _to_rgb(img):
+    """Flatten transparency onto white and convert to RGB."""
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.split()[-1])
+        return background
+    return img.convert("RGB")
 
 
-def _generate_message_id():
-    return make_msgid(domain=_domain())
+def optimize_image(path):
+    """Return (png_bytes, width_px) for an email-ready version of `path`."""
+    with Image.open(path) as source:
+        base = _to_rgb(source)
 
+    width = min(base.width, config.IMAGE_MAX_WIDTH_PX)
+    while True:
+        resized = base.copy()
+        resized.thumbnail((width, base.height), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        resized.quantize(
+            colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+        ).save(buf, format="PNG", optimize=True)
+        data = buf.getvalue()
 
-def format_reply_subject(subject):
-    cleaned = subject.strip()
-    if cleaned.lower().startswith("re:"):
-        return cleaned
-    return f"Re: {cleaned}"
+        if len(data) <= config.IMAGE_MAX_BYTES:
+            return data, resized.width
+        next_width = int(width * 0.85)
+        if next_width < config.IMAGE_MIN_WIDTH_PX or next_width >= width:
+            print(
+                f"Warning: {path.name} is {len(data) // 1000} KB after compression "
+                f"(target {config.IMAGE_MAX_BYTES // 1000} KB); sending anyway"
+            )
+            return data, resized.width
+        width = next_width
 
 
 def _normalize_href(url):
     url = url.strip()
-    if url.lower().startswith(("http://", "https://")):
-        return url
-    return f"https://{url}"
+    return url if url.lower().startswith(("http://", "https://")) else f"https://{url}"
+
+
+def _format_html_inline(text, linkify_standalone_url=False):
+    stripped = text.strip()
+    if linkify_standalone_url and URL_RE.match(stripped):
+        href = html.escape(_normalize_href(stripped), quote=True)
+        return f'<a href="{href}">{html.escape(stripped)}</a>'
+    return ITALIC_RE.sub(r"<em>\1</em>", html.escape(text))
 
 
 def _render_plain_body(body, image=None):
@@ -61,129 +93,71 @@ def _render_plain_body(body, image=None):
     return "\n".join(lines)
 
 
-def _format_html_inline(text, linkify_standalone_url=False):
-    stripped = text.strip()
-    if linkify_standalone_url and URL_RE.match(stripped):
-        href = _normalize_href(stripped)
-        return f'<a href="{html.escape(href, quote=True)}">{html.escape(stripped)}</a>'
-    return ITALIC_RE.sub(r"<em>\1</em>", html.escape(text))
-
-
-def _render_image_html(image, cid):
-    img = (
-        f'<img src="cid:{cid}" alt="{html.escape(image["alt"], quote=True)}" '
-        f'width="{image["display_width"]}" style="{IMAGE_STYLE}">'
-    )
-    if image.get("link"):
-        href = html.escape(_normalize_href(image["link"]), quote=True)
-        return f'<a href="{href}">{img}</a>'
-    return img
-
-
 def _render_html_body(body, image=None, image_cid=None):
-    lines = body.replace("\r\n", "\n").strip().split("\n")
+    lines = [
+        line
+        for line in body.replace("\r\n", "\n").strip().split("\n")
+        if image or line.strip() != IMAGE_PLACEHOLDER
+    ]
+    kind_of = lambda l: (
+        "image" if l.strip() == IMAGE_PLACEHOLDER
+        else "quote" if QUOTE_LINE_RE.match(l)
+        else "text"
+    )
     parts = []
-    quote_buffer = []
-    prev_type = None
-
-    def flush_quote():
-        nonlocal prev_type
-        if not quote_buffer:
-            return
-        inner = "<br>".join(
-            _format_html_inline(qline, linkify_standalone_url=True)
-            for qline in quote_buffer
-        )
-        parts.append(f'<blockquote style="{QUOTE_STYLE}">{inner}</blockquote>')
-        quote_buffer.clear()
-        prev_type = "quote"
-
-    for line in lines:
-        quote_match = QUOTE_LINE_RE.match(line)
-        if line.strip() == IMAGE_PLACEHOLDER:
-            flush_quote()
-            if not image:
-                continue
-            if prev_type == "text":
-                parts.append("<br>")
-            parts.append(_render_image_html(image, image_cid))
-            prev_type = "image"
-        elif quote_match:
-            quote_buffer.append(quote_match.group(1))
+    for kind, group in groupby(lines, key=kind_of):
+        if kind == "quote":
+            inner = "<br>".join(
+                _format_html_inline(QUOTE_LINE_RE.match(l).group(1), linkify_standalone_url=True)
+                for l in group
+            )
+            parts.append(f'<blockquote style="{QUOTE_STYLE}">{inner}</blockquote>')
+        elif kind == "image":
+            img_tag = (
+                f'<img src="cid:{image_cid}" alt="{html.escape(image["alt"], quote=True)}" '
+                f'width="{image["display_width"]}" style="{IMAGE_STYLE}">'
+            )
+            if image.get("link"):
+                href = html.escape(_normalize_href(image["link"]), quote=True)
+                img_tag = f'<a href="{href}">{img_tag}</a>'
+            parts.extend(img_tag for _ in group)
         else:
-            flush_quote()
-            if prev_type == "text":
-                parts.append("<br>")
-            parts.append(_format_html_inline(line))
-            prev_type = "text"
-
-    flush_quote()
+            parts.append("<br>".join(_format_html_inline(l) for l in group))
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
-def _set_email_body(msg, body, image=None):
-    """Set the plain-text body, plus an HTML alternative when needed.
+def send_email(server, to_email, subject, body, reference_ids=None, image=None, is_reply=False):
+    domain = config.EMAIL_ADDRESS.split("@")[1]
+    message_id = make_msgid(domain=domain)
+    cleaned_subject = subject.strip()
+    if (is_reply or reference_ids) and not cleaned_subject.lower().startswith("re:"):
+        cleaned_subject = f"Re: {cleaned_subject}"
 
-    `image` (optional) is a dict with keys: bytes, display_width, alt, link.
-    It's embedded inline (CID) where the [[IMAGE]] placeholder line appears.
-    """
-    msg.set_content(_render_plain_body(body, image))
-
-    has_quote = any(
-        QUOTE_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
-    )
-    has_italic = bool(ITALIC_RE.search(body))
-    if not (image or has_quote or has_italic):
-        return
-
-    image_cid = make_msgid(domain=_domain()) if image else None
-    cid_value = image_cid[1:-1] if image_cid else None
-    msg.add_alternative(_render_html_body(body, image, cid_value), subtype="html")
-
-    if image:
-        html_part = msg.get_payload()[1]
-        html_part.add_related(
-            image["bytes"],
-            maintype="image",
-            subtype="png",
-            cid=image_cid,
-            disposition="inline",
-            filename="example.png",
-        )
-
-
-def _build_email(to_email, subject, body, image=None, reference_ids=None):
-    message_id = _generate_message_id()
     msg = EmailMessage()
     msg["From"] = formataddr((config.SENDER_NAME, config.EMAIL_ADDRESS))
     msg["To"] = to_email
-    msg["Subject"] = subject
+    msg["Subject"] = cleaned_subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = message_id
     if reference_ids:
         msg["In-Reply-To"] = reference_ids[-1]
         msg["References"] = " ".join(reference_ids)
-    _set_email_body(msg, body, image)
-    return msg, message_id
 
+    msg.set_content(_render_plain_body(body, image))
+    has_quote = any(QUOTE_LINE_RE.match(l) for l in body.replace("\r\n", "\n").split("\n"))
+    if image or has_quote or ITALIC_RE.search(body):
+        image_cid = make_msgid(domain=domain) if image else None
+        html_body = _render_html_body(body, image, image_cid[1:-1] if image_cid else None)
+        msg.add_alternative(html_body, subtype="html")
+        if image:
+            msg.get_payload()[1].add_related(
+                image["bytes"],
+                maintype="image",
+                subtype="png",
+                cid=image_cid,
+                disposition="inline",
+                filename="example.png",
+            )
 
-def build_initial_email(to_email, subject, body):
-    return _build_email(to_email, subject.strip(), body)
-
-
-def build_followup_email(to_email, subject, body, reference_ids, image=None):
-    return _build_email(
-        to_email, format_reply_subject(subject), body, image, reference_ids
-    )
-
-
-def send_initial_email(server, to_email, subject, body):
-    msg, message_id = build_initial_email(to_email, subject, body)
-    server.send_message(msg)
-    return message_id
-
-
-def send_followup_email(server, to_email, subject, body, reference_ids, image=None):
-    msg, message_id = build_followup_email(to_email, subject, body, reference_ids, image)
     server.send_message(msg)
     return message_id
