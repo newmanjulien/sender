@@ -22,10 +22,11 @@ IMAGE_DISPLAY_WIDTH_PX = 600   # rendered width in the email
 IMAGE_MAX_BYTES = 150_000
 IMAGE_ALT = "Example annotation from {{ Company }}'s {{ ContractType }}"
 
-MAX_EMAILS_PER_RUN = 2
+MAX_EMAILS_PER_RUN = 2         # shared cap across both campaigns
 MIN_DELAY_SECONDS = 30
 MAX_DELAY_SECONDS = 120
-FOLLOWUP_DELAY_HOURS = 168
-FOLLOWUP2_DELAY_HOURS = 168
+FOLLOWUP_DELAY_HOURS = 96      # 4 days
+FOLLOWUP2_DELAY_HOURS = 96     # 4 days
+CAMPAIGN_COOLDOWN_DAYS = 60    # ~2 months between campaigns
 
 SUBJECT_TEMPLATES = {"A": "subject_a.txt", "B": "subject_b.txt"}

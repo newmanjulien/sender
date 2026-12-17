@@ -24,31 +24,44 @@ FIELDNAMES = [
     "FollowUp2Sent",
     "InitialMessageID",
     "FollowUpMessageID",
+    "C2_InitialSent",
+    "C2_FollowUpSent",
+    "C2_FollowUp2Sent",
+    "C2_InitialMessageID",
+    "C2_FollowUpMessageID",
 ]
 
-REQUIRED_FIELDS = (
-    "FirstName",
-    "Email",
-    "Company",
-    "ContractType",
-    "Link",
-)
+CAMPAIGNS = ("campaign1", "campaign2")
+CAMPAIGN_PREFIX = {"campaign1": "", "campaign2": "C2_"}
+REQUIRED_FIELDS = {
+    "campaign1": ("FirstName", "Email", "Company", "ContractType", "Link"),
+    "campaign2": ("FirstName", "Email"),
+}
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
-SEND_PRIORITY = {"followup2": 0, "followup": 1, "initial": 2}
+SEND_PRIORITY = {
+    "followup2": 0,
+    "followup": 1,
+    "second_initial": 2,
+    "first_initial": 3,
+}
 
 
-def get_missing_fields(contact, email_type):
+def col(campaign, name):
+    return f"{CAMPAIGN_PREFIX[campaign]}{name}"
+
+
+def get_missing_fields(contact, campaign, email_type):
     missing = []
-    for field in REQUIRED_FIELDS:
+    for field in REQUIRED_FIELDS[campaign]:
         value = contact.get(field, "").strip()
         if not value:
             missing.append(field)
         elif field == "Email" and not EMAIL_RE.match(value):
             missing.append("Email (invalid)")
 
-    if email_type == "followup":
+    if campaign == "campaign1" and email_type in ("initial", "followup"):
         image_name = contact.get("Image", "").strip()
         if not image_name:
             missing.append("Image")
@@ -71,17 +84,25 @@ def build_image(contact):
     }
 
 
-def load_template(filename):
-    return (config.TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+def load_template(campaign, filename):
+    return (config.TEMPLATES_DIR / campaign / filename).read_text(encoding="utf-8")
 
 
-def load_subject_templates():
+def load_campaign_templates():
     templates = {}
-    for variant, filename in config.SUBJECT_TEMPLATES.items():
-        text = load_template(filename).strip()
-        if not text:
-            raise ValueError(f"Subject template {filename} is empty")
-        templates[variant] = text
+    for campaign in CAMPAIGNS:
+        subjects = {}
+        for variant, filename in config.SUBJECT_TEMPLATES.items():
+            text = load_template(campaign, filename).strip()
+            if not text:
+                raise ValueError(f"Subject template {campaign}/{filename} is empty")
+            subjects[variant] = text
+        templates[campaign] = {
+            "subjects": subjects,
+            "initial": load_template(campaign, "initial_body.txt"),
+            "followup": load_template(campaign, "followup_body.txt"),
+            "followup2": load_template(campaign, "followup2_body.txt"),
+        }
     return templates
 
 
@@ -125,9 +146,80 @@ def save_contacts(contacts):
     temp_file.replace(config.CONTACTS_FILE)
 
 
-def is_followup_due(sent_at_str, now, delay_hours):
-    sent_at = datetime.fromisoformat(sent_at_str)
-    return now - sent_at >= timedelta(hours=delay_hours)
+def is_due(sent_at_str, now, delay):
+    return now - datetime.fromisoformat(sent_at_str) >= delay
+
+
+def campaign_state(contact, campaign):
+    if contact[col(campaign, "FollowUp2Sent")]:
+        return "completed"
+    if contact[col(campaign, "InitialSent")]:
+        return "in_progress"
+    return "not_started"
+
+
+def next_followup(contact, campaign, now):
+    if not contact[col(campaign, "FollowUpSent")]:
+        if is_due(
+            contact[col(campaign, "InitialSent")],
+            now,
+            timedelta(hours=config.FOLLOWUP_DELAY_HOURS),
+        ):
+            return "followup"
+    elif not contact[col(campaign, "FollowUp2Sent")]:
+        if is_due(
+            contact[col(campaign, "FollowUpSent")],
+            now,
+            timedelta(hours=config.FOLLOWUP2_DELAY_HOURS),
+        ):
+            return "followup2"
+    return None
+
+
+def next_action(contact, now):
+    """Return (campaign, email_type, priority_key, missing_fields) or None."""
+    c1 = campaign_state(contact, "campaign1")
+    c2 = campaign_state(contact, "campaign2")
+
+    if c1 == "in_progress":
+        step = next_followup(contact, "campaign1", now)
+        if step:
+            return ("campaign1", step, step, get_missing_fields(contact, "campaign1", step))
+        return None
+    if c2 == "in_progress":
+        step = next_followup(contact, "campaign2", now)
+        if step:
+            return ("campaign2", step, step, get_missing_fields(contact, "campaign2", step))
+        return None
+
+    cooldown = timedelta(days=config.CAMPAIGN_COOLDOWN_DAYS)
+    if c1 == "completed" and c2 == "not_started":
+        if is_due(contact[col("campaign1", "FollowUp2Sent")], now, cooldown):
+            return (
+                "campaign2",
+                "initial",
+                "second_initial",
+                get_missing_fields(contact, "campaign2", "initial"),
+            )
+        return None
+    if c2 == "completed" and c1 == "not_started":
+        if is_due(contact[col("campaign2", "FollowUp2Sent")], now, cooldown) and not get_missing_fields(
+            contact, "campaign1", "initial"
+        ):
+            return ("campaign1", "initial", "second_initial", [])
+        return None
+
+    if c1 == "not_started" and c2 == "not_started":
+        if not get_missing_fields(contact, "campaign1", "initial"):
+            return ("campaign1", "initial", "first_initial", [])
+        return (
+            "campaign2",
+            "initial",
+            "first_initial",
+            get_missing_fields(contact, "campaign2", "initial"),
+        )
+
+    return None
 
 
 def validate_config():
@@ -147,74 +239,60 @@ def validate_config():
 
 def main():
     validate_config()
-    subject_templates = load_subject_templates()
-    initial_body_template = load_template("initial_body.txt")
-    followup_body_template = load_template("followup_body.txt")
-    followup2_body_template = load_template("followup2_body.txt")
-
+    templates = load_campaign_templates()
     contacts = load_contacts()
     now = datetime.now(timezone.utc)
 
     pending = []
     skipped_missing_data = 0
     for row_num, contact in enumerate(contacts, start=2):
-        email_type = None
-        if not contact["InitialSent"]:
-            email_type = "initial"
-        elif not contact["FollowUpSent"]:
-            if is_followup_due(contact["InitialSent"], now, config.FOLLOWUP_DELAY_HOURS):
-                email_type = "followup"
-        elif not contact["FollowUp2Sent"]:
-            if is_followup_due(contact["FollowUpSent"], now, config.FOLLOWUP2_DELAY_HOURS):
-                email_type = "followup2"
-
-        if email_type is None:
+        action = next_action(contact, now)
+        if action is None:
             continue
 
-        missing_fields = get_missing_fields(contact, email_type)
+        campaign, email_type, priority_key, missing_fields = action
         if missing_fields:
             skipped_missing_data += 1
             label = contact["Email"].strip() or f"row {row_num}"
             print(
-                f"Skipping {email_type} email for {label} "
+                f"Skipping {campaign} {email_type} email for {label} "
                 f"(missing required CSV data: {', '.join(missing_fields)})"
             )
             continue
 
-        pending.append((contact, email_type))
+        pending.append((contact, campaign, email_type, priority_key))
 
-    pending.sort(key=lambda item: SEND_PRIORITY[item[1]])
+    pending.sort(key=lambda item: SEND_PRIORITY[item[3]])
 
-    initial_sent_count = 0
-    initial_sent_by_variant = {v: 0 for v in config.SUBJECT_TEMPLATES}
-    followup_sent_count = 0
-    followup2_sent_count = 0
+    sent_counts = {
+        c: {"initial": 0, "A": 0, "B": 0, "followup": 0, "followup2": 0}
+        for c in CAMPAIGNS
+    }
+    sent_this_run = 0
     errors = 0
 
     if pending:
         try:
             with connect_smtp() as server:
-                for contact, email_type in pending:
-                    sent_this_run = (
-                        initial_sent_count + followup_sent_count + followup2_sent_count
-                    )
+                for contact, campaign, email_type, _priority_key in pending:
                     if sent_this_run >= config.MAX_EMAILS_PER_RUN:
                         break
 
                     to_email = contact["Email"].strip()
-                    body_template = {
-                        "initial": initial_body_template,
-                        "followup": followup_body_template,
-                        "followup2": followup2_body_template,
-                    }[email_type]
                     try:
                         variant = pick_subject_variant(to_email)
-                        subject = personalize(subject_templates[variant], contact)
-                        body = personalize(body_template, contact)
-                        image = build_image(contact) if email_type == "followup" else None
+                        subject = personalize(
+                            templates[campaign]["subjects"][variant], contact
+                        )
+                        body = personalize(templates[campaign][email_type], contact)
+                        image = (
+                            build_image(contact)
+                            if campaign == "campaign1" and email_type == "followup"
+                            else None
+                        )
                     except (ValueError, OSError) as exc:
                         errors += 1
-                        print(f"Skipping {email_type} email to {to_email}: {exc}")
+                        print(f"Skipping {campaign} {email_type} email to {to_email}: {exc}")
                         continue
 
                     if sent_this_run > 0:
@@ -225,78 +303,69 @@ def main():
                         )
 
                     try:
+                        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
                         if email_type == "initial":
                             message_id = send_initial_email(server, to_email, subject, body)
-                            contact["InitialSent"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                            contact["InitialMessageID"] = message_id
+                            contact[col(campaign, "InitialSent")] = now_iso
+                            contact[col(campaign, "InitialMessageID")] = message_id
                             save_contacts(contacts)
-                            initial_sent_count += 1
-                            initial_sent_by_variant[variant] += 1
-                            print(f"Sent initial email [{variant}] to {to_email}")
+                            sent_counts[campaign]["initial"] += 1
+                            sent_counts[campaign][variant] += 1
+                            sent_this_run += 1
+                            print(f"Sent {campaign} initial email [{variant}] to {to_email}")
                         elif email_type == "followup":
-                            reference_ids = [
-                                mid for mid in (contact["InitialMessageID"],) if mid
+                            ref_ids = [
+                                mid for mid in (contact[col(campaign, "InitialMessageID")],) if mid
                             ]
                             message_id = send_followup_email(
-                                server,
-                                to_email,
-                                subject,
-                                body,
-                                reference_ids,
-                                image,
+                                server, to_email, subject, body, ref_ids, image
                             )
-                            contact["FollowUpSent"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                            contact["FollowUpMessageID"] = message_id
+                            contact[col(campaign, "FollowUpSent")] = now_iso
+                            contact[col(campaign, "FollowUpMessageID")] = message_id
                             save_contacts(contacts)
-                            followup_sent_count += 1
-                            print(f"Sent follow-up 1 email [{variant}] to {to_email}")
+                            sent_counts[campaign]["followup"] += 1
+                            sent_this_run += 1
+                            print(f"Sent {campaign} follow-up 1 email [{variant}] to {to_email}")
                         else:
-                            reference_ids = [
+                            ref_ids = [
                                 mid
                                 for mid in (
-                                    contact["InitialMessageID"],
-                                    contact["FollowUpMessageID"],
+                                    contact[col(campaign, "InitialMessageID")],
+                                    contact[col(campaign, "FollowUpMessageID")],
                                 )
                                 if mid
                             ]
-                            send_followup_email(
-                                server,
-                                to_email,
-                                subject,
-                                body,
-                                reference_ids,
-                            )
-                            contact["FollowUp2Sent"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                            send_followup_email(server, to_email, subject, body, ref_ids)
+                            contact[col(campaign, "FollowUp2Sent")] = now_iso
                             save_contacts(contacts)
-                            followup2_sent_count += 1
-                            print(f"Sent follow-up 2 email [{variant}] to {to_email}")
+                            sent_counts[campaign]["followup2"] += 1
+                            sent_this_run += 1
+                            print(f"Sent {campaign} follow-up 2 email [{variant}] to {to_email}")
                     except (smtplib.SMTPException, OSError) as exc:
                         errors += 1
-                        print(f"Failed to send {email_type} email to {to_email}: {exc}")
+                        print(f"Failed to send {campaign} {email_type} email to {to_email}: {exc}")
         except (smtplib.SMTPException, OSError) as exc:
             errors += 1
             print(f"SMTP connection error: {exc}")
 
-    waiting_for_followup = sum(
-        1 for c in contacts if c["InitialSent"] and not c["FollowUpSent"]
-    )
-    waiting_for_followup2 = sum(
-        1 for c in contacts if c["FollowUpSent"] and not c["FollowUp2Sent"]
-    )
-    sequence_complete = sum(
+    both_complete = sum(
         1
         for c in contacts
-        if c["InitialSent"] and c["FollowUpSent"] and c["FollowUp2Sent"]
+        if campaign_state(c, "campaign1") == "completed"
+        and campaign_state(c, "campaign2") == "completed"
     )
 
     print("\n--- Run Summary ---")
-    print(f"Initial emails sent:         {initial_sent_count} (A: {initial_sent_by_variant['A']}, B: {initial_sent_by_variant['B']})")
-    print(f"Follow-up 1 emails sent:     {followup_sent_count}")
-    print(f"Follow-up 2 emails sent:     {followup2_sent_count}")
+    print(f"Sent this run:               {sent_this_run} / {config.MAX_EMAILS_PER_RUN}")
+    for c in CAMPAIGNS:
+        sc = sent_counts[c]
+        print(
+            f"{c}:                   "
+            f"initial={sc['initial']} (A:{sc['A']}, B:{sc['B']}), "
+            f"followup1={sc['followup']}, followup2={sc['followup2']}"
+        )
     print(f"Skipped (missing data):      {skipped_missing_data}")
-    print(f"Waiting for follow-up 1:     {waiting_for_followup}")
-    print(f"Waiting for follow-up 2:     {waiting_for_followup2}")
-    print(f"Email sequence complete:     {sequence_complete}")
+    print(f"Both campaigns complete:     {both_complete}")
     print(f"Sending errors:              {errors}")
 
     if errors > 0:

@@ -8,6 +8,7 @@ from email.utils import formataddr, formatdate, make_msgid
 import config
 
 QUOTE_LINE_RE = re.compile(r"^>\s?(.*)$")
+ITALIC_RE = re.compile(r"\*(?!\s)([^*\n]+?)(?<!\s)\*")
 URL_RE = re.compile(
     r"^(?:https?://)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/\S*)?$", re.IGNORECASE
 )
@@ -55,7 +56,8 @@ def _render_plain_body(body, image=None):
                 lines.append(f"[{image['alt']}]")
             continue
         quote_match = QUOTE_LINE_RE.match(line)
-        lines.append(quote_match.group(1) if quote_match else line)
+        text = quote_match.group(1) if quote_match else line
+        lines.append(ITALIC_RE.sub(r"\1", text))
     return "\n".join(lines)
 
 
@@ -64,7 +66,7 @@ def _format_html_inline(text, linkify_standalone_url=False):
     if linkify_standalone_url and URL_RE.match(stripped):
         href = _normalize_href(stripped)
         return f'<a href="{html.escape(href, quote=True)}">{html.escape(stripped)}</a>'
-    return html.escape(text)
+    return ITALIC_RE.sub(r"<em>\1</em>", html.escape(text))
 
 
 def _render_image_html(image, cid):
@@ -130,7 +132,8 @@ def _set_email_body(msg, body, image=None):
     has_quote = any(
         QUOTE_LINE_RE.match(line) for line in body.replace("\r\n", "\n").split("\n")
     )
-    if not (image or has_quote):
+    has_italic = bool(ITALIC_RE.search(body))
+    if not (image or has_quote or has_italic):
         return
 
     image_cid = make_msgid(domain=_domain()) if image else None
