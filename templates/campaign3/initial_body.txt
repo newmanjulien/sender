@@ -1,0 +1,16 @@
+Hi {{ FirstName }},
+
+My last business was funded by Reid Hoffman and Jeff Bezos. 
+
+We got crazy good at helping our sales reps negotiate contracts safely and quickly without lawyers.
+
+Now I'm the founder of Dinu and we help other startups do the same thing. 
+
+Would you be open to an experiment to see if we can shave a few weeks off your sales cycle?
+
+--
+
+julien
+founder/CTO
+
+PS: If this isn't relevant, just let me know

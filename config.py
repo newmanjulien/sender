@@ -21,7 +21,7 @@ IMAGE_DISPLAY_WIDTH_PX = 600   # rendered width in the email
 IMAGE_MAX_BYTES = 150_000
 IMAGE_ALT = "Example annotation from {{ Company }}'s {{ ContractType }}"
 
-MAX_EMAILS_PER_RUN = 2         # shared cap across both campaigns
+MAX_EMAILS_PER_RUN = 2         # shared cap across all campaigns
 MIN_DELAY_SECONDS = 30
 MAX_DELAY_SECONDS = 120
 FOLLOWUP_DELAY_HOURS = 96      # 4 days

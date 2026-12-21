@@ -1,17 +1,16 @@
 Hey {{ FirstName }},
 
-Ramp and Rippling cut 2 weeks off their sales cycles with a small change to their contracts.
+Would you be a speaker at Dinu's conference?
 
-I updated {{ Company }}'s {{ ContractType }} to match. 
+It's at Andreessen Horowitz's new NYC office.
 
-Check it out:
-> {{ Link }}
+Speakers: author of Blitzscaling, the CRO of Replit, etc.
 
-Want a Loom that shows why it works?
+Details: dinu.co/nyc
 
 --
 
 julien
 founder/CTO
 
-PS: If this isn't relevant, just let me know
+PS: If this isn't relevant, let me know

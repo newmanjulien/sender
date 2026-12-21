@@ -1,1 +1,1 @@
-Your lawyers
+{{ Company }}'s {{ ContractType }}

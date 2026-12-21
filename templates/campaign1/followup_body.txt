@@ -1,6 +1,0 @@
-Would you like me to do the same for your DPA or any other contract?
-
-Here’s an example of what we added to your {{ ContractType }}:
-[[IMAGE]]
-
-We explained {{ Company }}'s constraints upfront and in a way that addresses the concerns your buyer's legal team would likely raise.

@@ -12,26 +12,6 @@ from typing import NamedTuple
 import config
 from email_sender import connect_smtp, optimize_image, send_email
 
-CAMPAIGN_PREFIX = {"campaign1": "", "campaign2": "C2_"}
-BASE_FIELDS = ("FirstName", "Email", "Company", "ContractType", "Link", "Image")
-TRACKING_FIELDS = (
-    "InitialSent",
-    "FollowUpSent",
-    "FollowUp2Sent",
-    "InitialMessageID",
-    "FollowUpMessageID",
-)
-FIELDNAMES = [
-    *BASE_FIELDS,
-    *(f"{prefix}{field}" for prefix in CAMPAIGN_PREFIX.values() for field in TRACKING_FIELDS),
-]
-REQUIRED_FIELDS = {
-    "campaign1": ("FirstName", "Email", "Company", "ContractType", "Link"),
-    "campaign2": ("FirstName", "Email"),
-}
-PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
-
-
 class StepConfig(NamedTuple):
     sent_col: str
     id_col: str | None
@@ -39,6 +19,13 @@ class StepConfig(NamedTuple):
     prev_col: str | None
     delay_hours: int
     label: str
+
+
+class CampaignConfig(NamedTuple):
+    prefix: str
+    steps: tuple[str, ...]
+    required_fields: tuple[str, ...]
+    has_image: bool = False
 
 
 STEPS = {
@@ -50,15 +37,43 @@ STEPS = {
         "FollowUp2Sent", None, ("InitialMessageID", "FollowUpMessageID"), "FollowUpSent", config.FOLLOWUP2_DELAY_HOURS, "follow-up 2"
     ),
 }
+CAMPAIGNS = {
+    "campaign1": CampaignConfig("", ("initial",), ("FirstName", "Email")),
+    "campaign2": CampaignConfig(
+        "C2_",
+        ("initial", "followup", "followup2"),
+        ("FirstName", "Email", "Company", "ContractType", "Link"),
+        has_image=True,
+    ),
+    "campaign3": CampaignConfig(
+        "C3_",
+        ("initial", "followup", "followup2"),
+        ("FirstName", "Email"),
+    ),
+}
+BASE_FIELDS = ("FirstName", "Email", "Company", "ContractType", "Link", "Image")
+FIELDNAMES = [
+    *BASE_FIELDS,
+    *(
+        f"{cfg.prefix}{field}"
+        for cfg in CAMPAIGNS.values()
+        for field in (
+            *(STEPS[s].sent_col for s in cfg.steps),
+            *(STEPS[s].id_col for s in cfg.steps[:-1] if STEPS[s].id_col),
+        )
+    ),
+]
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
 
 def col(campaign, name):
-    return f"{CAMPAIGN_PREFIX[campaign]}{name}"
+    return f"{CAMPAIGNS[campaign].prefix}{name}"
 
 
 def get_missing_fields(contact, campaign, email_type):
-    missing = [f for f in REQUIRED_FIELDS[campaign] if not contact.get(f, "").strip()]
-    if campaign == "campaign1" and email_type in ("initial", "followup"):
+    cfg = CAMPAIGNS[campaign]
+    missing = [f for f in cfg.required_fields if not contact.get(f, "").strip()]
+    if cfg.has_image and email_type in ("initial", "followup"):
         image_name = contact.get("Image", "").strip()
         if not image_name:
             missing.append("Image")
@@ -81,7 +96,7 @@ def build_image(contact):
 
 def load_campaign_templates():
     templates = {}
-    for campaign in CAMPAIGN_PREFIX:
+    for campaign, cfg in CAMPAIGNS.items():
         camp_dir = config.TEMPLATES_DIR / campaign
         subjects = {}
         for variant, filename in config.SUBJECT_TEMPLATES.items():
@@ -91,9 +106,7 @@ def load_campaign_templates():
             subjects[variant] = text
         templates[campaign] = {
             "subjects": subjects,
-            "initial": (camp_dir / "initial_body.txt").read_text(encoding="utf-8"),
-            "followup": (camp_dir / "followup_body.txt").read_text(encoding="utf-8"),
-            "followup2": (camp_dir / "followup2_body.txt").read_text(encoding="utf-8"),
+            **{step: (camp_dir / f"{step}_body.txt").read_text(encoding="utf-8") for step in cfg.steps},
         }
     return templates
 
@@ -142,8 +155,13 @@ def is_due(sent_at_str, now, delay):
     return now - datetime.fromisoformat(sent_at_str) >= delay
 
 
+def campaign_completed_at(contact, campaign):
+    last_step = CAMPAIGNS[campaign].steps[-1]
+    return contact[col(campaign, STEPS[last_step].sent_col)]
+
+
 def campaign_state(contact, campaign):
-    if contact[col(campaign, "FollowUp2Sent")]:
+    if campaign_completed_at(contact, campaign):
         return "completed"
     if contact[col(campaign, "InitialSent")]:
         return "in_progress"
@@ -151,7 +169,7 @@ def campaign_state(contact, campaign):
 
 
 def next_followup(contact, campaign, now):
-    for name in ("followup", "followup2"):
+    for name in CAMPAIGNS[campaign].steps[1:]:
         step = STEPS[name]
         if not contact[col(campaign, step.sent_col)]:
             due = is_due(contact[col(campaign, step.prev_col)], now, timedelta(hours=step.delay_hours))
@@ -162,11 +180,11 @@ def next_followup(contact, campaign, now):
 def next_action(contact, now):
     """Return (priority, campaign, email_type, missing_fields) or None.
 
-    Priority: 0=followup2, 1=followup, 2=second campaign initial, 3=first campaign initial.
+    Priority: 0=followup2, 1=followup, 2=subsequent campaign initial, 3=first campaign initial.
     """
-    states = {c: campaign_state(contact, c) for c in CAMPAIGN_PREFIX}
+    states = {c: campaign_state(contact, c) for c in CAMPAIGNS}
 
-    for c in CAMPAIGN_PREFIX:
+    for c in CAMPAIGNS:
         if states[c] == "in_progress":
             step = next_followup(contact, c, now)
             if not step:
@@ -174,20 +192,22 @@ def next_action(contact, now):
             priority = 0 if step == "followup2" else 1
             return (priority, c, step, get_missing_fields(contact, c, step))
 
-    cooldown = timedelta(days=config.CAMPAIGN_COOLDOWN_DAYS)
-    for done, nxt in (("campaign1", "campaign2"), ("campaign2", "campaign1")):
-        if states[done] == "completed" and states[nxt] == "not_started":
-            if not is_due(contact[col(done, "FollowUp2Sent")], now, cooldown):
-                return None
-            missing = get_missing_fields(contact, nxt, "initial")
-            if nxt == "campaign1" and missing:
-                return None
-            return (2, nxt, "initial", missing)
+    completed_times = [
+        datetime.fromisoformat(campaign_completed_at(contact, c))
+        for c, state in states.items()
+        if state == "completed"
+    ]
+    if completed_times and now - max(completed_times) < timedelta(days=config.CAMPAIGN_COOLDOWN_DAYS):
+        return None
 
-    if all(s == "not_started" for s in states.values()):
-        if not get_missing_fields(contact, "campaign1", "initial"):
-            return (3, "campaign1", "initial", [])
-        return (3, "campaign2", "initial", get_missing_fields(contact, "campaign2", "initial"))
+    priority = 2 if completed_times else 3
+    for c, cfg in CAMPAIGNS.items():
+        if states[c] != "not_started":
+            continue
+        missing = get_missing_fields(contact, c, "initial")
+        if cfg.has_image and missing:
+            continue
+        return (priority, c, "initial", missing)
 
     return None
 
@@ -199,7 +219,7 @@ def send_contact_email(server, contact, campaign, email_type, templates, contact
         variant = pick_subject_variant(to_email)
         subject = personalize(templates[campaign]["subjects"][variant], contact)
         body = personalize(templates[campaign][email_type], contact)
-        image = build_image(contact) if campaign == "campaign1" and email_type == "followup" else None
+        image = build_image(contact) if CAMPAIGNS[campaign].has_image and email_type == "followup" else None
     except (ValueError, OSError) as exc:
         print(f"Skipping {campaign} {email_type} email to {to_email}: {exc}")
         return None
@@ -221,7 +241,7 @@ def send_contact_email(server, contact, campaign, email_type, templates, contact
             is_reply=(email_type != "initial"),
         )
         contact[col(campaign, step.sent_col)] = now_iso
-        if step.id_col:
+        if step.id_col and email_type != CAMPAIGNS[campaign].steps[-1]:
             contact[col(campaign, step.id_col)] = message_id
         save_contacts(contacts)
         print(f"Sent {campaign} {step.label} email [{variant}] to {to_email}")
@@ -255,7 +275,7 @@ def main():
 
     pending.sort(key=lambda item: item[0])
 
-    sent_counts = {c: Counter() for c in CAMPAIGN_PREFIX}
+    sent_counts = {c: Counter() for c in CAMPAIGNS}
     sent_this_run = 0
     errors = 0
 
@@ -279,20 +299,20 @@ def main():
             errors += 1
             print(f"SMTP connection error: {exc}")
 
-    both_complete = sum(
-        1 for c in contacts if all(campaign_state(c, camp) == "completed" for camp in CAMPAIGN_PREFIX)
+    all_complete = sum(
+        1 for c in contacts if all(campaign_state(c, camp) == "completed" for camp in CAMPAIGNS)
     )
     print("\n--- Run Summary ---")
     print(f"Sent this run:               {sent_this_run} / {config.MAX_EMAILS_PER_RUN}")
-    for c in CAMPAIGN_PREFIX:
+    for c, cfg in CAMPAIGNS.items():
         sc = sent_counts[c]
-        print(
-            f"{c}:                   "
-            f"initial={sc['initial']} (A:{sc['A']}, B:{sc['B']}), "
-            f"followup1={sc['followup']}, followup2={sc['followup2']}"
-        )
+        details = [
+            f"initial={sc['initial']} (A:{sc['A']}, B:{sc['B']})",
+            *(f"{STEPS[s].label}={sc[s]}" for s in cfg.steps[1:]),
+        ]
+        print(f"{c}:                   {', '.join(details)}")
     print(f"Skipped (missing data):      {skipped_missing_data}")
-    print(f"Both campaigns complete:     {both_complete}")
+    print(f"All campaigns complete:      {all_complete}")
     print(f"Sending errors:              {errors}")
 
     if errors > 0:
