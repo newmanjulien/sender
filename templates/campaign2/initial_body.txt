@@ -1,17 +1,17 @@
 Hey {{ FirstName }},
 
-Ramp and Rippling shaved 2 weeks off their sales cycles with a small change to their contracts.
+Ramp and Rippling shaved about two weeks off their sales cycles with a small change to their contracts.
 
-I updated {{ Company }}'s {{ ContractType }} to match. 
+I made the same change to {{ Company }}'s {{ ContractType }}.
 
-Check it out:
+Take a look:
 > {{ Link }}
 
-Want a Loom that shows why it works?
+Want me to send you a short Loom explaining how it works?
 
 --
 
 julien
 founder/CTO
 
-PS: If this isn't relevant, let me know
+PS: Not relevant? Just let me know

@@ -1,0 +1,8 @@
+Ramp, Rippling, Vanta and others cut redlines by half and shortened their sales cycles by about two weeks with this change.
+
+Since your team recently updated its contracts, this is a good opportunity to make one more improvement while the work is still fresh.
+
+Would it make sense for me to walk your team through the change and how it could help {{ Company }} close deals faster?
+
+Here are the changes we made for you again:
+> {{ Link }}

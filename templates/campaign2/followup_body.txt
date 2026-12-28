@@ -4,5 +4,5 @@ This small change cut redlines by half and shaved 2 weeks off their sales cycles
 
 Would you like us to do the same for your DPA or any other contract?
 
-Here’s an example of what we added to your {{ ContractType }}:
-[[IMAGE]]
+Here are the changes we made for you again:
+> {{ Link }}

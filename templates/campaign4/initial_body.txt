@@ -1,0 +1,17 @@
+Hey {{ FirstName }},
+
+I noticed {{ Company }} recently updated its sales contracts. There's one more change worth considering that could help close deals faster.
+
+Ramp and Rippling made this change and shaved about two weeks off their sales cycles.
+
+I've put together an updated version of {{ Company }}'s contracts showing how it would work:
+> {{ Link }}
+
+Want me to send you a short Loom explaining the benefit?
+
+--
+
+julien
+founder/CTO
+
+PS: Not relevant? Just let me know

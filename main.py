@@ -1,3 +1,4 @@
+"""Load contacts, send what is due and print a summary."""
 import csv
 import hashlib
 import random
@@ -6,92 +7,16 @@ import smtplib
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timedelta, timezone
-from typing import NamedTuple
+from datetime import datetime, timezone
 
 import config
-from email_sender import connect_smtp, optimize_image, send_email
-
-class StepConfig(NamedTuple):
-    sent_col: str
-    id_col: str | None
-    ref_cols: tuple[str, ...]
-    prev_col: str | None
-    delay_hours: int
-    label: str
+import update_check
+from campaigns import CAMPAIGNS, FIELDNAMES, STEPS, col
+from email_sender import connect_smtp, send_email
+from schedule import campaign_state, company_keys, keys_emailed_today, next_action
 
 
-class CampaignConfig(NamedTuple):
-    prefix: str
-    steps: tuple[str, ...]
-    required_fields: tuple[str, ...]
-    has_image: bool = False
-
-
-STEPS = {
-    "initial": StepConfig("InitialSent", "InitialMessageID", (), None, 0, "initial"),
-    "followup": StepConfig(
-        "FollowUpSent", "FollowUpMessageID", ("InitialMessageID",), "InitialSent", config.FOLLOWUP_DELAY_HOURS, "follow-up 1"
-    ),
-    "followup2": StepConfig(
-        "FollowUp2Sent", None, ("InitialMessageID", "FollowUpMessageID"), "FollowUpSent", config.FOLLOWUP2_DELAY_HOURS, "follow-up 2"
-    ),
-}
-CAMPAIGNS = {
-    "campaign1": CampaignConfig("", ("initial",), ("FirstName", "Email")),
-    "campaign2": CampaignConfig(
-        "C2_",
-        ("initial", "followup", "followup2"),
-        ("FirstName", "Email", "Company", "ContractType", "Link"),
-        has_image=True,
-    ),
-    "campaign3": CampaignConfig(
-        "C3_",
-        ("initial", "followup", "followup2"),
-        ("FirstName", "Email"),
-    ),
-}
-BASE_FIELDS = ("FirstName", "Email", "Company", "ContractType", "Link", "Image")
-FIELDNAMES = [
-    *BASE_FIELDS,
-    *(
-        f"{cfg.prefix}{field}"
-        for cfg in CAMPAIGNS.values()
-        for field in (
-            *(STEPS[s].sent_col for s in cfg.steps),
-            *(STEPS[s].id_col for s in cfg.steps[:-1] if STEPS[s].id_col),
-        )
-    ),
-]
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
-
-
-def col(campaign, name):
-    return f"{CAMPAIGNS[campaign].prefix}{name}"
-
-
-def get_missing_fields(contact, campaign, email_type):
-    cfg = CAMPAIGNS[campaign]
-    missing = [f for f in cfg.required_fields if not contact.get(f, "").strip()]
-    if cfg.has_image and email_type in ("initial", "followup"):
-        image_name = contact.get("Image", "").strip()
-        if not image_name:
-            missing.append("Image")
-        elif not (config.IMAGES_DIR / image_name).is_file():
-            missing.append(f"Image (file not found: images/{image_name})")
-    return missing
-
-
-def build_image(contact):
-    """Load, compress, and describe the contact's inline image (follow-up 1)."""
-    path = config.IMAGES_DIR / contact["Image"].strip()
-    data, width = optimize_image(path)
-    return {
-        "bytes": data,
-        "display_width": min(config.IMAGE_DISPLAY_WIDTH_PX, max(1, width // 2)),
-        "alt": personalize(config.IMAGE_ALT, contact),
-        "link": contact["Link"].strip(),
-    }
 
 
 def load_campaign_templates():
@@ -135,9 +60,11 @@ def personalize(text, contact):
 
 
 def load_contacts():
-    with open(config.CONTACTS_FILE, mode="r", encoding="utf-8", newline="") as f:
+    # "utf-8-sig" also reads files that Excel saves with a byte order mark.
+    with open(config.CONTACTS_FILE, mode="r", encoding="utf-8-sig", newline="") as f:
+        blank = dict.fromkeys(FIELDNAMES, "")
         return [
-            {field: row.get(field) or "" for field in FIELDNAMES}
+            {**blank, **{key: value or "" for key, value in row.items() if key}}
             for row in csv.DictReader(f)
         ]
 
@@ -145,81 +72,53 @@ def load_contacts():
 def save_contacts(contacts):
     temp_file = config.CONTACTS_FILE.with_suffix(".csv.tmp")
     with open(temp_file, mode="w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
+        # Columns you added yourself are written back too.
+        writer = csv.DictWriter(f, fieldnames=list(contacts[0]) if contacts else FIELDNAMES)
         writer.writeheader()
         writer.writerows(contacts)
     temp_file.replace(config.CONTACTS_FILE)
 
 
-def is_due(sent_at_str, now, delay):
-    return now - datetime.fromisoformat(sent_at_str) >= delay
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def campaign_completed_at(contact, campaign):
-    last_step = CAMPAIGNS[campaign].steps[-1]
-    return contact[col(campaign, STEPS[last_step].sent_col)]
+def update_finder(unreadable):
+    """Return a function that says whether a contact's contract was just updated.
 
-
-def campaign_state(contact, campaign):
-    if campaign_completed_at(contact, campaign):
-        return "completed"
-    if contact[col(campaign, "InitialSent")]:
-        return "in_progress"
-    return "not_started"
-
-
-def next_followup(contact, campaign, now):
-    for name in CAMPAIGNS[campaign].steps[1:]:
-        step = STEPS[name]
-        if not contact[col(campaign, step.sent_col)]:
-            due = is_due(contact[col(campaign, step.prev_col)], now, timedelta(hours=step.delay_hours))
-            return name if due else None
-    return None
-
-
-def next_action(contact, now):
-    """Return (priority, campaign, email_type, missing_fields) or None.
-
-    Priority: 0=followup2, 1=followup, 2=subsequent campaign initial, 3=first campaign initial.
+    Each page is fetched once per run. After PAGE_CHECK_BUDGET_SECONDS of
+    fetching, no new pages are fetched.
     """
-    states = {c: campaign_state(contact, c) for c in CAMPAIGNS}
+    results = {}
+    spent = 0.0
 
-    for c in CAMPAIGNS:
-        if states[c] == "in_progress":
-            step = next_followup(contact, c, now)
-            if not step:
-                return None
-            priority = 0 if step == "followup2" else 1
-            return (priority, c, step, get_missing_fields(contact, c, step))
+    def has_update(contact):
+        nonlocal spent
+        for url in contact["ContractPages"].split():
+            if url not in results:
+                if spent >= config.PAGE_CHECK_BUDGET_SECONDS:
+                    continue
+                started = time.monotonic()
+                results[url] = update_check.check(url)
+                spent += time.monotonic() - started
+            found, error = results[url]
+            if not found:
+                unreadable[url] = error
+            elif update_check.is_recent(found):
+                print(f"Update found for {contact['Email'].strip()}: {url} ({found})")
+                return True
+        return False
 
-    completed_times = [
-        datetime.fromisoformat(campaign_completed_at(contact, c))
-        for c, state in states.items()
-        if state == "completed"
-    ]
-    if completed_times and now - max(completed_times) < timedelta(days=config.CAMPAIGN_COOLDOWN_DAYS):
-        return None
-
-    priority = 2 if completed_times else 3
-    for c, cfg in CAMPAIGNS.items():
-        if states[c] != "not_started":
-            continue
-        missing = get_missing_fields(contact, c, "initial")
-        if cfg.has_image and missing:
-            continue
-        return (priority, c, "initial", missing)
-
-    return None
+    return has_update
 
 
-def send_contact_email(server, contact, campaign, email_type, templates, contacts, sent_this_run):
+def send_contact_email(contact, campaign, email_type, templates, contacts, sent_this_run):
     """Render and send one email, update CSV state, and return the variant (or None on error)."""
     to_email = contact["Email"].strip()
     try:
         variant = pick_subject_variant(to_email)
         subject = personalize(templates[campaign]["subjects"][variant], contact)
         body = personalize(templates[campaign][email_type], contact)
-        image = build_image(contact) if CAMPAIGNS[campaign].has_image and email_type == "followup" else None
     except (ValueError, OSError) as exc:
         print(f"Skipping {campaign} {email_type} email to {to_email}: {exc}")
         return None
@@ -227,20 +126,21 @@ def send_contact_email(server, contact, campaign, email_type, templates, contact
     if sent_this_run > 0:
         time.sleep(random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
 
+    # A failed connection or login is raised to the caller, which stops the batch.
+    server = connect_smtp()
     try:
         step = STEPS[email_type]
         ref_ids = [mid for c in step.ref_cols if (mid := contact[col(campaign, c)])]
-        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        sent_at = now_iso()
         message_id = send_email(
             server,
             to_email,
             subject,
             body,
             reference_ids=ref_ids,
-            image=image,
             is_reply=(email_type != "initial"),
         )
-        contact[col(campaign, step.sent_col)] = now_iso
+        contact[col(campaign, step.sent_col)] = sent_at
         if step.id_col and email_type != CAMPAIGNS[campaign].steps[-1]:
             contact[col(campaign, step.id_col)] = message_id
         save_contacts(contacts)
@@ -249,6 +149,42 @@ def send_contact_email(server, contact, campaign, email_type, templates, contact
     except (smtplib.SMTPException, OSError) as exc:
         print(f"Failed to send {campaign} {email_type} email to {to_email}: {exc}")
         return None
+    finally:
+        server.close()
+
+
+def send_batch(batch, templates, contacts, sent_counts, sent_before, taken, is_ready=None):
+    """Send up to MAX_EMAILS_PER_RUN emails from `batch`. Return (sent, errors, held).
+
+    `taken` holds the companies already emailed today and is updated in place.
+    `is_ready` is an optional last check on each contact before sending.
+    """
+    sent = errors = held = 0
+    try:
+        for _priority, contact, campaign, email_type in batch:
+            if sent >= config.MAX_EMAILS_PER_RUN:
+                break
+            keys = company_keys(contact)
+            if keys & taken:
+                held += 1
+                continue
+            if is_ready and not is_ready(contact):
+                continue
+            variant = send_contact_email(
+                contact, campaign, email_type, templates, contacts, sent_before + sent
+            )
+            if variant is None:
+                errors += 1
+                continue
+            sent_counts[campaign][email_type] += 1
+            if email_type == "initial":
+                sent_counts[campaign][variant] += 1
+            sent += 1
+            taken |= keys
+    except (smtplib.SMTPException, OSError) as exc:
+        errors += 1
+        print(f"SMTP connection error: {exc}")
+    return sent, errors, held
 
 
 def main():
@@ -274,36 +210,30 @@ def main():
         pending.append((priority, contact, campaign, email_type))
 
     pending.sort(key=lambda item: item[0])
-
+    regular = [item for item in pending if not CAMPAIGNS[item[2]].after]
+    triggered = [item for item in pending if CAMPAIGNS[item[2]].after]
     sent_counts = {c: Counter() for c in CAMPAIGNS}
-    sent_this_run = 0
-    errors = 0
 
-    if pending:
-        try:
-            with connect_smtp() as server:
-                for _priority, contact, campaign, email_type in pending:
-                    if sent_this_run >= config.MAX_EMAILS_PER_RUN:
-                        break
-                    variant = send_contact_email(
-                        server, contact, campaign, email_type, templates, contacts, sent_this_run
-                    )
-                    if variant is None:
-                        errors += 1
-                        continue
-                    sent_counts[campaign][email_type] += 1
-                    if email_type == "initial":
-                        sent_counts[campaign][variant] += 1
-                    sent_this_run += 1
-        except (smtplib.SMTPException, OSError) as exc:
-            errors += 1
-            print(f"SMTP connection error: {exc}")
+    # Campaigns 1-3 go first, so slow page checks can't delay them.
+    taken = keys_emailed_today(contacts, now)
+    sent_regular, errors, held = send_batch(regular, templates, contacts, sent_counts, 0, taken)
+
+    # Campaign 4 has its own cap. Contacts are checked in random order,
+    # so everyone gets a turn when there isn't time to check them all.
+    random.shuffle(triggered)
+    unreadable = {}
+    sent_triggered, triggered_errors, _ = send_batch(
+        triggered, templates, contacts, sent_counts, sent_regular, taken,
+        is_ready=update_finder(unreadable),
+    )
+    errors += triggered_errors
 
     all_complete = sum(
         1 for c in contacts if all(campaign_state(c, camp) == "completed" for camp in CAMPAIGNS)
     )
     print("\n--- Run Summary ---")
-    print(f"Sent this run:               {sent_this_run} / {config.MAX_EMAILS_PER_RUN}")
+    print(f"Sent, campaigns 1-3:         {sent_regular} / {config.MAX_EMAILS_PER_RUN}")
+    print(f"Sent, campaign 4:            {sent_triggered} / {config.MAX_EMAILS_PER_RUN}")
     for c, cfg in CAMPAIGNS.items():
         sc = sent_counts[c]
         details = [
@@ -312,8 +242,14 @@ def main():
         ]
         print(f"{c}:                   {', '.join(details)}")
     print(f"Skipped (missing data):      {skipped_missing_data}")
+    print(f"Held (company emailed):      {held}")
     print(f"All campaigns complete:      {all_complete}")
     print(f"Sending errors:              {errors}")
+    if not config.CAMPAIGN4_ENABLED:
+        unfinished = sum(1 for c in contacts if campaign_state(c, "campaign3") != "completed")
+        print(f"Campaign 4 is off. Contacts yet to finish campaign 3: {unfinished}")
+    for url, reason in unreadable.items():
+        print(f"Couldn't read page {url}: {reason}")
 
     if errors > 0:
         sys.exit(1)
