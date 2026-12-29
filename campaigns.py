@@ -33,11 +33,12 @@ STEPS = {
 
 
 CAMPAIGNS = {
-"campaign1": CampaignConfig(
-    "",
-    ("initial", "followup"),
-    ("FirstName", "Email"),
-),    "campaign2": CampaignConfig(
+    "campaign1": CampaignConfig(
+        "",
+        ("initial", "followup"),
+        ("FirstName", "Email"),
+    ),
+    "campaign2": CampaignConfig(
         "C2_",
         ("initial", "followup", "followup2"),
         ("FirstName", "Email", "Company", "ContractType", "Link"),
