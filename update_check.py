@@ -117,16 +117,12 @@ def fetch_simple(url):
 
 def fetch_browser(url):
     from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        try:
-            page = browser.new_page(user_agent=UA)
-            response = page.goto(url, wait_until="networkidle", timeout=30000)
-            if response and not response.ok:
-                raise RuntimeError(f"HTTP {response.status}")
-            return page.content()
-        finally:
-            browser.close()
+    with sync_playwright() as p, p.chromium.launch() as browser:
+        page = browser.new_page(user_agent=UA)
+        response = page.goto(url, wait_until="networkidle", timeout=30000)
+        if response and not response.ok:
+            raise RuntimeError(f"HTTP {response.status}")
+        return page.content()
 
 
 def check(url):

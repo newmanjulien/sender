@@ -11,7 +11,7 @@ cron-job.org triggers the GitHub workflow. Each run sends what is due, then comm
 | 1. Speaker invite          | 2      |                                                    |
 | 2. Updated contract        | 3      | `Company`, `ContractType`, `Link`                  |
 | 3. Without lawyers         | 3      | `Link`                                             |
-| 4. They updated a contract | 1      | `Company`, `ContractType`, `Link`, `ContractPages` |
+| 4. They updated a contract | 2      | `Company`, `ContractType`, `Link`, `ContractPages` |
 
 ## Rules
 

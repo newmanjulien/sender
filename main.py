@@ -64,7 +64,7 @@ def load_contacts():
     with open(config.CONTACTS_FILE, mode="r", encoding="utf-8-sig", newline="") as f:
         blank = dict.fromkeys(FIELDNAMES, "")
         return [
-            {**blank, **{key: value or "" for key, value in row.items() if key}}
+            blank | {key: value or "" for key, value in row.items() if key}
             for row in csv.DictReader(f)
         ]
 
@@ -112,7 +112,20 @@ def update_finder(unreadable):
     return has_update
 
 
-def send_contact_email(contact, campaign, email_type, templates, contacts, sent_this_run):
+def pick_account(contact, accounts):
+    """Reuse the contact's pinned sender account, or pick randomly for a new contact."""
+    saved = contact["Sender"].strip().lower()
+    if saved:
+        if found := next((a for a in accounts if a["address"].lower() == saved), None):
+            return found
+        print(
+            f"Warning: saved sender {saved} not configured; "
+            f"picking another account for {contact['Email'].strip()}"
+        )
+    return random.choice(accounts)
+
+
+def send_contact_email(contact, campaign, email_type, templates, contacts, accounts, sent_this_run):
     """Render and send one email, update CSV state, and return the variant (or None on error)."""
     to_email = contact["Email"].strip()
     try:
@@ -126,25 +139,29 @@ def send_contact_email(contact, campaign, email_type, templates, contacts, sent_
     if sent_this_run > 0:
         time.sleep(random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
 
+    account = pick_account(contact, accounts)
+
     # A failed connection or login is raised to the caller, which stops the batch.
-    server = connect_smtp()
+    server = connect_smtp(account)
     try:
         step = STEPS[email_type]
         ref_ids = [mid for c in step.ref_cols if (mid := contact[col(campaign, c)])]
         sent_at = now_iso()
         message_id = send_email(
             server,
+            account,
             to_email,
             subject,
             body,
             reference_ids=ref_ids,
             is_reply=(email_type != "initial"),
         )
+        contact["Sender"] = account["address"]
         contact[col(campaign, step.sent_col)] = sent_at
         if step.id_col and email_type != CAMPAIGNS[campaign].steps[-1]:
             contact[col(campaign, step.id_col)] = message_id
         save_contacts(contacts)
-        print(f"Sent {campaign} {step.label} email [{variant}] to {to_email}")
+        print(f"Sent {campaign} {step.label} email [{variant}] to {to_email} from {account['address']}")
         return variant
     except (smtplib.SMTPException, OSError) as exc:
         print(f"Failed to send {campaign} {email_type} email to {to_email}: {exc}")
@@ -153,7 +170,7 @@ def send_contact_email(contact, campaign, email_type, templates, contacts, sent_
         server.close()
 
 
-def send_batch(batch, templates, contacts, sent_counts, sent_before, taken, is_ready=None):
+def send_batch(batch, templates, contacts, accounts, sent_counts, sent_before, taken, is_ready=None):
     """Send up to MAX_EMAILS_PER_RUN emails from `batch`. Return (sent, errors, held).
 
     `taken` holds the companies already emailed today and is updated in place.
@@ -171,7 +188,7 @@ def send_batch(batch, templates, contacts, sent_counts, sent_before, taken, is_r
             if is_ready and not is_ready(contact):
                 continue
             variant = send_contact_email(
-                contact, campaign, email_type, templates, contacts, sent_before + sent
+                contact, campaign, email_type, templates, contacts, accounts, sent_before + sent
             )
             if variant is None:
                 errors += 1
@@ -188,6 +205,12 @@ def send_batch(batch, templates, contacts, sent_counts, sent_before, taken, is_r
 
 
 def main():
+    try:
+        accounts = config.load_accounts()
+    except ValueError as exc:
+        print(f"Config error: {exc}")
+        sys.exit(1)
+
     templates = load_campaign_templates()
     contacts = load_contacts()
     now = datetime.now(timezone.utc)
@@ -216,14 +239,14 @@ def main():
 
     # Campaigns 1-3 go first, so slow page checks can't delay them.
     taken = keys_emailed_today(contacts, now)
-    sent_regular, errors, held = send_batch(regular, templates, contacts, sent_counts, 0, taken)
+    sent_regular, errors, held = send_batch(regular, templates, contacts, accounts, sent_counts, 0, taken)
 
     # Campaign 4 has its own cap. Contacts are checked in random order,
     # so everyone gets a turn when there isn't time to check them all.
     random.shuffle(triggered)
     unreadable = {}
     sent_triggered, triggered_errors, _ = send_batch(
-        triggered, templates, contacts, sent_counts, sent_regular, taken,
+        triggered, templates, contacts, accounts, sent_counts, sent_regular, taken,
         is_ready=update_finder(unreadable),
     )
     errors += triggered_errors

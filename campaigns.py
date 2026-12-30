@@ -50,7 +50,7 @@ CAMPAIGNS = {
     ),
     "campaign4": CampaignConfig(
         "C4_",
-        ("initial",),
+        ("initial", "followup"),
         ("FirstName", "Email", "Company", "ContractType", "Link", "ContractPages"),
         gap_days=config.CAMPAIGN4_COOLDOWN_DAYS,
         after="campaign3",
@@ -61,6 +61,7 @@ CAMPAIGNS = {
 BASE_FIELDS = (
     "FirstName", "Email", "Company", "ContractType", "Link",
     "ContractPages",  # public contract pages, separated by spaces
+    "Sender",         # pinned inbox address used for this contact
 )
 
 

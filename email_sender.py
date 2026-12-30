@@ -16,12 +16,12 @@ URL_RE = re.compile(
 QUOTE_STYLE = "margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex"
 
 
-def connect_smtp():
+def connect_smtp(account):
     context = ssl.create_default_context()
     server = smtplib.SMTP_SSL(
         config.SMTP_SERVER, config.SMTP_PORT, context=context, timeout=30
     )
-    server.login(config.EMAIL_ADDRESS, config.EMAIL_PASSWORD)
+    server.login(account["address"], account["password"])
     return server
 
 
@@ -40,7 +40,7 @@ def _format_html_inline(text, linkify_standalone_url=False):
 
 def _render_plain_body(body):
     lines = []
-    for line in body.replace("\r\n", "\n").split("\n"):
+    for line in body.split("\n"):
         quote_match = QUOTE_LINE_RE.match(line)
         text = quote_match.group(1) if quote_match else line
         lines.append(ITALIC_RE.sub(r"\1", text))
@@ -48,7 +48,7 @@ def _render_plain_body(body):
 
 
 def _render_html_body(body):
-    lines = body.replace("\r\n", "\n").strip().split("\n")
+    lines = body.strip().split("\n")
     kind_of = lambda l: "quote" if QUOTE_LINE_RE.match(l) else "text"
     parts = []
     for kind, group in groupby(lines, key=kind_of):
@@ -63,15 +63,15 @@ def _render_html_body(body):
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
-def send_email(server, to_email, subject, body, reference_ids=None, is_reply=False):
-    domain = config.EMAIL_ADDRESS.split("@")[1]
+def send_email(server, account, to_email, subject, body, reference_ids=None, is_reply=False):
+    domain = account["address"].split("@")[1]
     message_id = make_msgid(domain=domain)
     cleaned_subject = subject.strip()
     if (is_reply or reference_ids) and not cleaned_subject.lower().startswith("re:"):
         cleaned_subject = f"Re: {cleaned_subject}"
 
     msg = EmailMessage()
-    msg["From"] = formataddr((config.SENDER_NAME, config.EMAIL_ADDRESS))
+    msg["From"] = formataddr((config.SENDER_NAME, account["address"]))
     msg["To"] = to_email
     msg["Subject"] = cleaned_subject
     msg["Date"] = formatdate(localtime=True)
@@ -80,9 +80,9 @@ def send_email(server, to_email, subject, body, reference_ids=None, is_reply=Fal
         msg["In-Reply-To"] = reference_ids[-1]
         msg["References"] = " ".join(reference_ids)
 
+    body = body.replace("\r\n", "\n")
     msg.set_content(_render_plain_body(body))
-    has_quote = any(QUOTE_LINE_RE.match(l) for l in body.replace("\r\n", "\n").split("\n"))
-    if has_quote or ITALIC_RE.search(body):
+    if re.search(r"^>", body, re.M) or ITALIC_RE.search(body):
         msg.add_alternative(_render_html_body(body), subtype="html")
 
     server.send_message(msg)
