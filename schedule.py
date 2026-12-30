@@ -6,6 +6,12 @@ from zoneinfo import ZoneInfo
 import config
 from campaigns import CAMPAIGNS, STEPS, col
 
+PUBLIC_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "outlook.com",
+    "hotmail.com", "icloud.com", "me.com", "aol.com", "proton.me",
+    "protonmail.com",
+}
+
 
 def get_missing_fields(contact, campaign):
     cfg = CAMPAIGNS[campaign]
@@ -85,9 +91,15 @@ def url_key(url):
 
 
 def company_keys(contact):
-    """Contacts sharing any of these addresses count as the same company."""
+    """Contacts sharing any of these addresses or corporate domain count as the same company."""
     urls = [contact["Link"], *contact["ContractPages"].split()]
-    return {url_key(url) for url in urls if url.strip()}
+    keys = {url_key(url) for url in urls if url.strip()}
+    email = contact["Email"].strip().lower()
+    if "@" in email:
+        domain = email.split("@", 1)[1]
+        if domain and domain not in PUBLIC_EMAIL_DOMAINS:
+            keys.add(f"domain:{domain}")
+    return keys
 
 
 def local_date(moment):
