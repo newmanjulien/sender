@@ -30,7 +30,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Check if Campaign 4 is enabled
+        id: c4
+        run: |
+          python -c "import os; os.environ.setdefault('EMAIL_ADDRESS','x'); os.environ.setdefault('EMAIL_PASSWORD','x'); os.environ.setdefault('SMTP_SERVER','x'); import config; print(f'enabled={str(config.CAMPAIGN4_ENABLED).lower()}')" >> "$GITHUB_OUTPUT"
+
       - name: Install browser for page checks
+        if: steps.c4.outputs.enabled == 'true'
         run: python -m playwright install --with-deps chromium
 
       - name: Run email sender
