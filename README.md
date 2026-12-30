@@ -8,7 +8,7 @@ cron-job.org triggers the GitHub workflow. Each run sends what is due, then comm
 
 | Campaign                   | Emails | Needs (besides `FirstName`, `Email`)               |
 | -------------------------- | ------ | -------------------------------------------------- |
-| 1. Speaker invite          | 1      |                                                    |
+| 1. Speaker invite          | 2      |                                                    |
 | 2. Updated contract        | 3      | `Company`, `ContractType`, `Link`                  |
 | 3. Without lawyers         | 3      | `Link`                                             |
 | 4. They updated a contract | 1      | `Company`, `ContractType`, `Link`, `ContractPages` |
@@ -17,7 +17,7 @@ cron-job.org triggers the GitHub workflow. Each run sends what is due, then comm
 
 - Follow-ups go 4 days apart. There are at least 60 days between campaigns.
 - Due follow-ups are sent first, then the earliest campaign. Ties go in file order, so **put new contacts at the top**.
-- One email per company per day (New York time). Contacts are the same company if they share a `Link` or a page in `ContractPages`.
+- One email per company per day (New York time). Contacts are the same company if they share a `Link`, a page in `ContractPages`, or a non-public email domain.
 - `MAX_EMAILS_PER_RUN` caps campaigns 1 to 3 together. Campaign 4 gets the same number on top.
 
 ## Campaign 4
