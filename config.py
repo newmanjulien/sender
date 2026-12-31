@@ -14,7 +14,7 @@ SENDER_NAME = "Julien Newman"
 CONTACTS_FILE = BASE_DIR / "contacts.csv"
 TEMPLATES_DIR = BASE_DIR / "templates"
 
-MAX_EMAILS_PER_RUN = 1         # campaigns 1-3 share this; campaign 4 gets the same again
+MAX_EMAILS_PER_RUN = 2         # campaigns 1-3 share this; campaign 4 gets the same again
 MIN_DELAY_SECONDS = 30
 MAX_DELAY_SECONDS = 120
 FOLLOWUP_DELAY_HOURS = 96      # 4 days
