@@ -251,6 +251,7 @@ def main():
     )
     errors += triggered_errors
 
+    replied = sum(1 for c in contacts if c.get("Replied", "").strip())
     all_complete = sum(
         1 for c in contacts if all(campaign_state(c, camp) == "completed" for camp in CAMPAIGNS)
     )
@@ -266,10 +267,15 @@ def main():
         print(f"{c}:                   {', '.join(details)}")
     print(f"Skipped (missing data):      {skipped_missing_data}")
     print(f"Held (company emailed):      {held}")
+    print(f"Stopped (replied):           {replied}")
     print(f"All campaigns complete:      {all_complete}")
     print(f"Sending errors:              {errors}")
     if not config.CAMPAIGN4_ENABLED:
-        unfinished = sum(1 for c in contacts if campaign_state(c, "campaign3") != "completed")
+        unfinished = sum(
+            1
+            for c in contacts
+            if not c.get("Replied", "").strip() and campaign_state(c, "campaign3") != "completed"
+        )
         print(f"Campaign 4 is off. Contacts yet to finish campaign 3: {unfinished}")
     for url, reason in unreadable.items():
         print(f"Couldn't read page {url}: {reason}")
