@@ -62,6 +62,7 @@ BASE_FIELDS = (
     "FirstName", "Email", "Company", "ContractType", "Link",
     "ContractPages",  # public contract pages, separated by spaces
     "Sender",         # pinned inbox address used for this contact
+    "Replied",        # put anything here (e.g. yes) to stop future emails
 )
 
 
