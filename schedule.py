@@ -44,6 +44,9 @@ def next_action(contact, now):
     Lower priority sorts first: due follow-ups, then the earliest campaign.
     Contacts with equal priority keep their order in the CSV.
     """
+    if contact.get("Replied", "").strip():
+        return None
+
     states = {c: campaign_state(contact, c) for c in CAMPAIGNS}
 
     for c in CAMPAIGNS:
