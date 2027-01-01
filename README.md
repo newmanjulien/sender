@@ -29,6 +29,7 @@ It then sends when a page in `ContractPages` is dated within the last 30 days, a
 ## Contacts
 
 - You fill in `FirstName`, `Email`, `Company`, `ContractType`, `Link` and `ContractPages`. Separate several pages with spaces.
+- Put anything (e.g. `yes` or a date) in `Replied` to stop all future follow-ups and campaigns for that contact while keeping their row and history.
 - The other columns are filled in by the sender. Don't clear them, or emails will be sent again.
 - Don't edit `contacts.csv` while a run is going, or the run may fail to save what it sent.
 
